@@ -2,8 +2,10 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"html/template"
 	"io/fs"
@@ -35,6 +37,7 @@ type Server struct {
 	limiter   *LoginLimiter
 	mux       *http.ServeMux
 	templates *template.Template
+	staticVer string
 	httpSrv   *http.Server
 	acmeSrv   *http.Server
 }
@@ -46,6 +49,12 @@ func New(cfg *config.Config, store *storage.Store, masterKey []byte, sched *sche
 		return nil, err
 	}
 
+	ver := appVersion
+	if cssBytes, readErr := webFS.ReadFile("web/static/style.css"); readErr == nil {
+		sum := sha256.Sum256(cssBytes)
+		ver = hex.EncodeToString(sum[:4])
+	}
+
 	s := &Server{
 		cfg:       cfg,
 		store:     store,
@@ -55,6 +64,7 @@ func New(cfg *config.Config, store *storage.Store, masterKey []byte, sched *sche
 		limiter:   NewLoginLimiter(cfg.Security.LoginMaxFailures, cfg.Security.LoginLockMinutes),
 		mux:       http.NewServeMux(),
 		templates: tmpl,
+		staticVer: ver,
 	}
 	s.registerRoutes()
 	return s, nil

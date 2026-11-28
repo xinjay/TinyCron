@@ -61,7 +61,11 @@ func templateFuncs() template.FuncMap {
 	}
 }
 
-func (s *Server) renderPage(w http.ResponseWriter, page string, data any) {
+func (s *Server) renderPage(w http.ResponseWriter, page string, data map[string]any) {
+	if data == nil {
+		data = map[string]any{}
+	}
+	data["StaticVer"] = s.staticVer
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if page == "login.html" {
 		t, err := template.New("login.html").Funcs(templateFuncs()).ParseFS(webFS, "web/templates/login.html")
