@@ -1,7 +1,7 @@
-module github.com/tinycron/tinycron/examples/hello-http
+module github.com/xinjay/TinyCron/examples/hello-http
 
 go 1.22
 
-require github.com/tinycron/tinycron/sdk v0.0.0
+require github.com/xinjay/TinyCron/sdk v0.0.0
 
-replace github.com/tinycron/tinycron/sdk => ../../sdk
+replace github.com/xinjay/TinyCron/sdk => ../../sdk

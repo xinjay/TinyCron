@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tinycron/tinycron/internal/plugin"
+	"github.com/xinjay/TinyCron/internal/plugin"
 )
 
 func handlePluginCmd(args []string, jsonMode bool) int {
@@ -82,7 +82,7 @@ secrets:
     required: false
 `, id, id, id)
 
-	goModContent := "module " + id + "\n\ngo 1.22\n\nrequire github.com/tinycron/tinycron/sdk v0.0.0\n"
+	goModContent := "module " + id + "\n\ngo 1.22\n\nrequire github.com/xinjay/TinyCron/sdk v0.0.0\n"
 	resolvedSDK := *sdkPath
 	if resolvedSDK == "" {
 		resolvedSDK = detectLocalSDKDir()
@@ -92,7 +92,7 @@ secrets:
 		if err != nil {
 			return failCLI(jsonMode, err)
 		}
-		goModContent += fmt.Sprintf("\nreplace github.com/tinycron/tinycron/sdk => %s\n", filepath.ToSlash(absSDK))
+		goModContent += fmt.Sprintf("\nreplace github.com/xinjay/TinyCron/sdk => %s\n", filepath.ToSlash(absSDK))
 	}
 
 	mainGoContent := `package main
@@ -101,7 +101,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/tinycron/tinycron/sdk"
+	"github.com/xinjay/TinyCron/sdk"
 )
 
 func main() {

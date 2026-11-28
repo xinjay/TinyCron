@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tinycron/tinycron/internal/crypto"
-	"github.com/tinycron/tinycron/internal/storage"
+	"github.com/xinjay/TinyCron/internal/crypto"
+	"github.com/xinjay/TinyCron/internal/storage"
 )
 
 const sessionCookieName = "tinycron_session"

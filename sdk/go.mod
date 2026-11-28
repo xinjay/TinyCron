@@ -1,3 +1,3 @@
-module github.com/tinycron/tinycron/sdk
+module github.com/xinjay/TinyCron/sdk
 
 go 1.22

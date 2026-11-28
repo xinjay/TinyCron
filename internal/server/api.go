@@ -14,11 +14,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tinycron/tinycron/internal/crypto"
-	"github.com/tinycron/tinycron/internal/notify"
-	"github.com/tinycron/tinycron/internal/plugin"
-	"github.com/tinycron/tinycron/internal/scheduler"
-	"github.com/tinycron/tinycron/internal/storage"
+	"github.com/xinjay/TinyCron/internal/crypto"
+	"github.com/xinjay/TinyCron/internal/notify"
+	"github.com/xinjay/TinyCron/internal/plugin"
+	"github.com/xinjay/TinyCron/internal/scheduler"
+	"github.com/xinjay/TinyCron/internal/storage"
 )
 
 func genID(prefix string) string {

@@ -1,4 +1,4 @@
-module github.com/tinycron/tinycron
+module github.com/xinjay/TinyCron
 
 go 1.26.0
 

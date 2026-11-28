@@ -18,10 +18,10 @@ import (
 	"time"
 
 	"github.com/robfig/cron/v3"
-	"github.com/tinycron/tinycron/internal/config"
-	"github.com/tinycron/tinycron/internal/crypto"
-	"github.com/tinycron/tinycron/internal/notify"
-	"github.com/tinycron/tinycron/internal/storage"
+	"github.com/xinjay/TinyCron/internal/config"
+	"github.com/xinjay/TinyCron/internal/crypto"
+	"github.com/xinjay/TinyCron/internal/notify"
+	"github.com/xinjay/TinyCron/internal/storage"
 )
 
 const exitCodeSkipped = 78

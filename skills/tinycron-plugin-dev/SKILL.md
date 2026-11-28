@@ -10,7 +10,7 @@ description: 指导 AI 基于 TinyCron 零依赖插件框架（tinycron-sdk）�
 ## 1. 核心架构原则与红线（必读）
 
 1. **短生命周期进程模型**：插件按次被调度器拉起，完成业务后立即退出，交由操作系统 100% 回收内存。严禁在插件内部常驻死循环或自行实现后台定时循环。
-2. **零外部重依赖原则**：Go 插件**必须基于 `github.com/tinycron/tinycron/sdk`（纯标准库）**编写。禁止引入重型框架（ORM、无头浏览器、大型缓存库等）。
+2. **零外部重依赖原则**：Go 插件**必须基于 `github.com/xinjay/TinyCron/sdk`（纯标准库）**编写。禁止引入重型框架（ORM、无头浏览器、大型缓存库等）。
 3. **512MB 内存节制规范**：
    - 处理 HTTP 响应体或文件时**必须使用 `io.LimitReader` 或流式读取**，严禁无界 `io.ReadAll` 读入大文件；
    - 严禁一次性启动大量并发 Goroutine（并发度建议控制在 `<= 4`）；
@@ -73,7 +73,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/tinycron/tinycron/sdk"
+	"github.com/xinjay/TinyCron/sdk"
 )
 
 func main() {

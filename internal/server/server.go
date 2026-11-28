@@ -14,10 +14,10 @@ import (
 
 	"golang.org/x/crypto/acme/autocert"
 
-	"github.com/tinycron/tinycron/internal/config"
-	"github.com/tinycron/tinycron/internal/notify"
-	"github.com/tinycron/tinycron/internal/scheduler"
-	"github.com/tinycron/tinycron/internal/storage"
+	"github.com/xinjay/TinyCron/internal/config"
+	"github.com/xinjay/TinyCron/internal/notify"
+	"github.com/xinjay/TinyCron/internal/scheduler"
+	"github.com/xinjay/TinyCron/internal/storage"
 )
 
 //go:embed web/static/* web/templates/*.html
