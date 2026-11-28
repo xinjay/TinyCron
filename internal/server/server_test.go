@@ -1,0 +1,240 @@
+package server
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tinycron/tinycron/internal/config"
+	"github.com/tinycron/tinycron/internal/crypto"
+	"github.com/tinycron/tinycron/internal/notify"
+	"github.com/tinycron/tinycron/internal/plugin"
+	"github.com/tinycron/tinycron/internal/scheduler"
+	"github.com/tinycron/tinycron/internal/storage"
+)
+
+func setupTestServer(t *testing.T) (*Server, *httptest.Server, *storage.Store) {
+	t.Helper()
+	tmp := t.TempDir()
+	cfg := config.Default()
+	cfg.Storage.DataDir = tmp
+	cfg.Security.LoginMaxFailures = 3
+	if err := cfg.EnsureDirs(); err != nil {
+		t.Fatal(err)
+	}
+	st, err := storage.Open(cfg.DBPath(), cfg.LogsDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	key, _, err := crypto.LoadOrCreateMasterKey("", cfg.MasterKeyPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	passHash, _ := crypto.HashPassword("admin123456")
+	if err := st.CreateAdminUser(&storage.AdminUser{
+		ID: "adm_test", Username: "admin", PasswordHash: passHash,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	notifier := notify.NewDispatcher(st, key)
+	t.Cleanup(notifier.Close)
+
+	sched := scheduler.NewEngine(cfg, st, key, notifier)
+	if err := sched.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(sched.Stop)
+
+	srv, err := New(cfg, st, key, sched, notifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	return srv, ts, st
+}
+
+func TestAuthLimiterAndWebPages(t *testing.T) {
+	_, ts, _ := setupTestServer(t)
+
+	// 1. 未登录访问 /api/v1/tasks -> 401
+	res, err := http.Get(ts.URL + "/api/v1/tasks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", res.StatusCode)
+	}
+
+	// 2. 连续 3 次错误密码触发 IP 锁定 (429)
+	for i := 0; i < 3; i++ {
+		r, _ := http.Post(ts.URL+"/api/v1/auth/login", "application/json", strings.NewReader(`{"username":"admin","password":"wrong"}`))
+		r.Body.Close()
+		if r.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("expected 401 on attempt %d, got %d", i+1, r.StatusCode)
+		}
+	}
+	rLocked, _ := http.Post(ts.URL+"/api/v1/auth/login", "application/json", strings.NewReader(`{"username":"admin","password":"admin123456"}`))
+	rLocked.Body.Close()
+	if rLocked.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 locked, got %d", rLocked.StatusCode)
+	}
+}
+
+func TestScopedTokensPluginUploadTasksAndWebhook(t *testing.T) {
+	_, ts, st := setupTestServer(t)
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+
+	// 登录获取 Admin Session
+	loginRes, err := client.Post(ts.URL+"/api/v1/auth/login", "application/json", strings.NewReader(`{"username":"admin","password":"admin123456"}`))
+	if err != nil || loginRes.StatusCode != http.StatusOK {
+		t.Fatalf("login failed: err=%v status=%v", err, loginRes.StatusCode)
+	}
+	loginRes.Body.Close()
+
+	// 检查所有 Web UI 页面渲染无 500
+	for _, p := range []string{"/", "/plugins", "/tasks", "/runs", "/settings"} {
+		pageRes, err := client.Get(ts.URL + p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bodyBytes, _ := io.ReadAll(pageRes.Body)
+		pageRes.Body.Close()
+		if pageRes.StatusCode != http.StatusOK || len(bodyBytes) < 100 {
+			t.Fatalf("page %s render failed: status=%d len=%d", p, pageRes.StatusCode, len(bodyBytes))
+		}
+	}
+
+	// 签发 readonly / operator / admin Token 测试 RBAC
+	roRaw, roPrefix, roHash, _ := crypto.GenerateScopedToken("readonly")
+	opRaw, opPrefix, opHash, _ := crypto.GenerateScopedToken("operator")
+	_ = st.CreateAPIToken(&storage.APIToken{ID: "t_ro", Name: "ro", TokenPrefix: roPrefix, TokenHash: roHash, Scope: "readonly"})
+	_ = st.CreateAPIToken(&storage.APIToken{ID: "t_op", Name: "op", TokenPrefix: opPrefix, TokenHash: opHash, Scope: "operator"})
+
+	reqRO, _ := http.NewRequest("GET", ts.URL+"/api/v1/system/status", nil)
+	reqRO.Header.Set("Authorization", "Bearer "+roRaw)
+	resRO, _ := http.DefaultClient.Do(reqRO)
+	resRO.Body.Close()
+	if resRO.StatusCode != http.StatusOK {
+		t.Fatalf("readonly token should read status, got %d", resRO.StatusCode)
+	}
+
+	reqROWrite, _ := http.NewRequest("POST", ts.URL+"/api/v1/tasks", strings.NewReader(`{}`))
+	reqROWrite.Header.Set("Authorization", "Bearer "+roRaw)
+	resROWrite, _ := http.DefaultClient.Do(reqROWrite)
+	resROWrite.Body.Close()
+	if resROWrite.StatusCode != http.StatusForbidden {
+		t.Fatalf("readonly token must get 403 on write, got %d", resROWrite.StatusCode)
+	}
+
+	reqOPWrite, _ := http.NewRequest("POST", ts.URL+"/api/v1/tasks", strings.NewReader(`{}`))
+	reqOPWrite.Header.Set("Authorization", "Bearer "+opRaw)
+	resOPWrite, _ := http.DefaultClient.Do(reqOPWrite)
+	resOPWrite.Body.Close()
+	if resOPWrite.StatusCode != http.StatusForbidden {
+		t.Fatalf("operator token must get 403 on create task, got %d", resOPWrite.StatusCode)
+	}
+
+	// 交叉编译 hello-http 并上传到 /api/v1/plugins/upload
+	tmpPkg := filepath.Join(t.TempDir(), "hello-http.tar.gz")
+	stageDir := filepath.Join(t.TempDir(), "stage")
+	_ = os.MkdirAll(stageDir, 0o755)
+	srcDir := filepath.Join("..", "..", "examples", "hello-http")
+	buildCmd := exec.Command("go", "build", "-trimpath", "-ldflags=-s -w", "-o", filepath.Join(stageDir, "hello-http"), ".")
+	buildCmd.Dir = srcDir
+	buildCmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH=amd64")
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		t.Fatalf("cross build failed: %v\n%s", err, string(out))
+	}
+	mBytes, _ := os.ReadFile(filepath.Join(srcDir, "manifest.yaml"))
+	_ = os.WriteFile(filepath.Join(stageDir, "manifest.yaml"), mBytes, 0o644)
+	if err := plugin.PackTarGz(stageDir, tmpPkg); err != nil {
+		t.Fatal(err)
+	}
+
+	var upBuf bytes.Buffer
+	mw := multipart.NewWriter(&upBuf)
+	fw, _ := mw.CreateFormFile("file", "hello-http.tar.gz")
+	pkgBytes, _ := os.ReadFile(tmpPkg)
+	_, _ = fw.Write(pkgBytes)
+	_ = mw.Close()
+
+	upReq, _ := http.NewRequest("POST", ts.URL+"/api/v1/plugins/upload", &upBuf)
+	upReq.Header.Set("Content-Type", mw.FormDataContentType())
+	upReq.Header.Set("Origin", ts.URL)
+	upRes, err := client.Do(upReq)
+	if err != nil || upRes.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(upRes.Body)
+		t.Fatalf("upload failed: err=%v status=%d body=%s", err, upRes.StatusCode, string(b))
+	}
+	upRes.Body.Close()
+
+	// 创建带 Secret 的 Task，验证列表接口绝不回传明文 Secret
+	createBody := `{"plugin_id":"hello-http","name":"安全任务","cron_expr":"*/5 * * * *","config":{"url":"https://example.com"},"secrets":{"auth_header":"Bearer super-secret-xyz"}}`
+	cReq, _ := http.NewRequest("POST", ts.URL+"/api/v1/tasks", strings.NewReader(createBody))
+	cReq.Header.Set("Content-Type", "application/json")
+	cReq.Header.Set("Origin", ts.URL)
+	cRes, err := client.Do(cReq)
+	if err != nil || cRes.StatusCode != http.StatusCreated {
+		b, _ := io.ReadAll(cRes.Body)
+		t.Fatalf("create task failed: err=%v status=%d body=%s", err, cRes.StatusCode, string(b))
+	}
+	var cData struct {
+		Task struct {
+			ID         string   `json:"id"`
+			SecretKeys []string `json:"secret_keys"`
+		} `json:"task"`
+	}
+	_ = json.NewDecoder(cRes.Body).Decode(&cData)
+	cRes.Body.Close()
+
+	listRes, _ := client.Get(ts.URL + "/api/v1/tasks")
+	listRaw, _ := io.ReadAll(listRes.Body)
+	listRes.Body.Close()
+	if strings.Contains(string(listRaw), "super-secret-xyz") {
+		t.Fatalf("plaintext secret leaked in /api/v1/tasks response!")
+	}
+
+	// 轮换并测试 Webhook 触发
+	rotReq, _ := http.NewRequest("POST", ts.URL+"/api/v1/tasks/"+cData.Task.ID+"/webhook/rotate", nil)
+	rotReq.Header.Set("Origin", ts.URL)
+	rotRes, _ := client.Do(rotReq)
+	var rotData struct {
+		HookPath string `json:"hook_path"`
+	}
+	_ = json.NewDecoder(rotRes.Body).Decode(&rotData)
+	rotRes.Body.Close()
+
+	hkRes, err := http.Post(ts.URL+rotData.HookPath, "application/json", nil)
+	if err != nil || hkRes.StatusCode != http.StatusAccepted {
+		t.Fatalf("webhook trigger failed: err=%v status=%d", err, hkRes.StatusCode)
+	}
+	hkRes.Body.Close()
+
+	// 验证 CSRF Referer/Origin 伪造绕过被严格拦截 (403)
+	evilReq, _ := http.NewRequest("POST", ts.URL+"/api/v1/tasks/"+cData.Task.ID+"/toggle", nil)
+	evilReq.Header.Set("Referer", "https://evil.com/?bypass=://"+strings.TrimPrefix(ts.URL, "http://")+"/")
+	evilRes, err := client.Do(evilReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evilRes.Body.Close()
+	if evilRes.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for forged Referer CSRF attempt, got %d", evilRes.StatusCode)
+	}
+}

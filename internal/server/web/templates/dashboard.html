@@ -1,0 +1,70 @@
+{{define "content"}}
+<div hx-get="/ui/dashboard-stats" hx-trigger="every 5s" hx-swap="outerHTML">
+  {{template "dashboard_stats" .}}
+</div>
+{{end}}
+
+{{define "dashboard_stats"}}
+<div>
+  <div class="grid">
+    <div class="card">
+      <div class="stat-label">VPS 可用内存 / 总内存</div>
+      <div class="stat-val">{{.MemAvailableMB}} MB <span class="muted" style="font-size:14px;">/ {{.MemTotalMB}} MB</span></div>
+      <div class="progress">
+        <div class="progress-bar {{if gt .MemUsedPct 85}}err{{else if gt .MemUsedPct 70}}warn{{end}}" style="width: {{.MemUsedPct}}%"></div>
+      </div>
+      <div class="muted" style="font-size:12px;margin-top:6px;">熔断保护阈值: &lt; {{.AlertMemMB}} MB</div>
+    </div>
+
+    <div class="card">
+      <div class="stat-label">并发执行队列</div>
+      <div class="stat-val">{{.RunningTasks}} <span class="muted" style="font-size:14px;">/ {{.MaxConcurrent}}</span></div>
+      <div class="muted" style="font-size:12px;margin-top:10px;">TinyCron 自身堆内存: {{.SelfAllocMB}} MB</div>
+    </div>
+
+    <div class="card">
+      <div class="stat-label">已部署插件 / 任务实例</div>
+      <div class="stat-val">{{.PluginCount}} <span class="muted" style="font-size:14px;">/ {{.TaskCount}}</span></div>
+      <div style="margin-top:10px;" class="flex-gap">
+        <a href="/plugins" class="btn btn-sm">管理插件</a>
+        <a href="/tasks" class="btn btn-sm">管理任务</a>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">
+      <span>最近执行流水</span>
+      <a href="/runs" class="btn btn-sm">查看全部</a>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Run ID</th>
+          <th>任务 / 插件</th>
+          <th>触发源</th>
+          <th>状态</th>
+          <th>耗时</th>
+          <th>摘要 / 错误</th>
+          <th>开始时间</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Runs}}
+        <tr>
+          <td><a href="/runs/{{.ID}}"><code>{{.ID}}</code></a></td>
+          <td>{{.TaskID}} <span class="muted">({{.PluginID}})</span></td>
+          <td>{{.TriggerType}}</td>
+          <td><span class="badge {{statusBadge .Status}}">{{.Status}}</span></td>
+          <td>{{fmtDurPtr .DurationMs}}</td>
+          <td>{{if .Summary}}{{.Summary}}{{else if .ErrorMsg}}<span class="log-err">{{.ErrorMsg}}</span>{{else}}-{{end}}</td>
+          <td>{{fmtTime .StartedAt}}</td>
+        </tr>
+        {{else}}
+        <tr><td colspan="7" class="muted">暂无执行记录</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</div>
+{{end}}

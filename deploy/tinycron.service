@@ -1,0 +1,26 @@
+[Unit]
+Description=TinyCron Lightweight VPS Automation Scheduler
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/tinycron
+ExecStart=/usr/local/bin/tinycron serve -c /opt/tinycron/config.yaml
+Restart=always
+RestartSec=5
+LimitNOFILE=65536
+
+# 512MB 低内存硬护栏（仅约束调度器自身 GC 软上限）
+Environment=GOMEMLIMIT=40MiB
+Environment=GOGC=50
+
+# 如通过环境变量注入主密钥（推荐），取消下方注释并填入 64 位 Hex：
+# Environment=TINYCRON_MASTER_KEY=
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=tinycron
+
+[Install]
+WantedBy=multi-user.target

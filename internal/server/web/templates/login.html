@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>登录 - TinyCron</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/alpine.min.js" defer></script>
+</head>
+<body style="display:flex;min-height:100vh;align-items:center;justify-content:center;">
+  <div class="card" style="width:100%;max-width:380px;" x-data="loginForm()">
+    <h2 style="margin-top:0;">⚡ TinyCron 登录</h2>
+    {{if not .HasAdmin}}
+    <div class="alert alert-err">
+      尚未初始化管理员账号。请在服务器执行：<br>
+      <code>tinycron init-admin --username admin --password &lt;密码&gt;</code>
+    </div>
+    {{end}}
+    <template x-if="errMsg">
+      <div class="alert alert-err" x-text="errMsg"></div>
+    </template>
+    <form @submit.prevent="submit">
+      <div class="form-row">
+        <label>管理员用户名</label>
+        <input type="text" x-model="username" required autocomplete="username">
+      </div>
+      <div class="form-row">
+        <label>密码</label>
+        <input type="password" x-model="password" required autocomplete="current-password">
+      </div>
+      <div class="form-row">
+        <label>TOTP 动态验证码（若已开启 2FA）</label>
+        <input type="text" x-model="totp_code" placeholder="6位数字（未开启可留空）" autocomplete="one-time-code">
+      </div>
+      <button type="submit" class="btn btn-primary" style="width:100%;justify-content:center;" :disabled="loading">
+        <span x-text="loading ? '登录中...' : '登录后台'"></span>
+      </button>
+    </form>
+  </div>
+  <script>
+    function loginForm() {
+      return {
+        username: 'admin',
+        password: '',
+        totp_code: '',
+        loading: false,
+        errMsg: '',
+        async submit() {
+          this.loading = true; this.errMsg = '';
+          try {
+            const res = await fetch('/api/v1/auth/login', {
+              method: 'POST',
+              headers: {'Content-Type': 'application/json'},
+              body: JSON.stringify({username: this.username, password: this.password, totp_code: this.totp_code})
+            });
+            const data = await res.json();
+            if (!res.ok) { this.errMsg = data.error || '登录失败'; return; }
+            location.href = '/';
+          } catch (e) { this.errMsg = '网络请求失败'; }
+          finally { this.loading = false; }
+        }
+      };
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,57 @@
+{{define "content"}}
+<div class="card">
+  <div class="card-title">
+    <span>运行详情: <code>{{.Run.ID}}</code></span>
+    <div class="flex-gap">
+      <span id="run-status" class="badge {{statusBadge .Run.Status}}">{{.Run.Status}}</span>
+      {{if or (eq .Run.Status "running") (eq .Run.Status "queued")}}
+      <button class="btn btn-sm btn-danger" onclick="fetch('/api/v1/runs/{{.Run.ID}}/cancel',{method:'POST'}).then(()=>location.reload())">强杀停止</button>
+      {{end}}
+      <a href="/runs" class="btn btn-sm">返回列表</a>
+    </div>
+  </div>
+  <div class="flex-gap muted" style="font-size:12px;margin-bottom:12px;">
+    <span>Task: <code>{{.Run.TaskID}}</code></span>
+    <span>Plugin: <code>{{.Run.PluginID}}</code></span>
+    <span>Trigger: {{.Run.TriggerType}}</span>
+    <span>Attempt: #{{.Run.Attempt}}</span>
+    <span>Started: {{fmtTime .Run.StartedAt}}</span>
+    <span>Duration: {{fmtDurPtr .Run.DurationMs}}</span>
+    {{if .Run.Truncated}}<span class="badge badge-skip">日志已截断</span>{{end}}
+  </div>
+  {{if .Run.ErrorMsg}}
+  <div class="alert alert-err">{{.Run.ErrorMsg}}</div>
+  {{end}}
+  <div id="log-term" class="terminal">正在加载日志流...</div>
+</div>
+
+<script>
+(function() {
+  const term = document.getElementById('log-term');
+  const statusEl = document.getElementById('run-status');
+  term.textContent = '';
+  const es = new EventSource('/api/v1/runs/{{.Run.ID}}/stream');
+  es.addEventListener('log', (e) => {
+    const div = document.createElement('div');
+    try {
+      const obj = JSON.parse(e.data);
+      const cls = obj.level === 'error' ? 'log-err' : (obj.level === 'warn' ? 'log-warn' : 'log-info');
+      div.className = cls;
+      div.textContent = `[${obj.ts || ''}] [${obj.level || 'info'}] ${obj.msg || e.data}`;
+    } catch (_) {
+      div.className = 'log-info';
+      div.textContent = e.data;
+    }
+    term.appendChild(div);
+    term.scrollTop = term.scrollHeight;
+  });
+  es.addEventListener('done', (e) => {
+    try {
+      const st = JSON.parse(e.data).status;
+      statusEl.textContent = st;
+    } catch (_) {}
+    es.close();
+  });
+})();
+</script>
+{{end}}

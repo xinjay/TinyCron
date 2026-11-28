@@ -1,0 +1,180 @@
+{{define "content"}}
+<div x-data="settingsPage()">
+  <template x-if="msg"><div class="alert" :class="ok ? 'alert-ok' : 'alert-err'" x-text="msg"></div></template>
+
+  <!-- 1. CLI / AI API Token 管理 -->
+  <div class="card">
+    <div class="card-title">API Tokens（用于 tc CLI 与 AI Skill）</div>
+    <template x-if="createdToken">
+      <div class="alert alert-ok">
+        新签发 Token（请立即复制，此后不再显示明文）：<br>
+        <code x-text="createdToken"></code>
+      </div>
+    </template>
+    <form @submit.prevent="createToken()" class="flex-gap" style="margin-bottom:14px;">
+      <input type="text" x-model="tokForm.name" placeholder="Token 名称，如 local-ai" required style="max-width:200px;">
+      <select x-model="tokForm.scope" style="max-width:160px;">
+        <option value="readonly">readonly（只读）</option>
+        <option value="operator">operator（运维触发）</option>
+        <option value="admin">admin（完全管理）</option>
+      </select>
+      <input type="number" x-model.number="tokForm.expires_days" placeholder="有效天数(0永不过期)" style="max-width:160px;">
+      <button type="submit" class="btn btn-primary">签发 Token</button>
+    </form>
+    <table>
+      <thead><tr><th>名称</th><th>前缀</th><th>权限</th><th>最后使用</th><th>状态</th><th>操作</th></tr></thead>
+      <tbody>
+        {{range .Tokens}}
+        <tr>
+          <td>{{.Name}}</td>
+          <td><code>{{.TokenPrefix}}...</code></td>
+          <td><code>{{.Scope}}</code></td>
+          <td>{{fmtTimePtr .LastUsedAt}}</td>
+          <td>{{if .RevokedAt}}<span class="badge badge-err">已吊销</span>{{else}}<span class="badge badge-ok">有效</span>{{end}}</td>
+          <td>{{if not .RevokedAt}}<button class="btn btn-sm btn-danger" @click="revokeToken('{{.ID}}')">吊销</button>{{end}}</td>
+        </tr>
+        {{else}}
+        <tr><td colspan="6" class="muted">暂无 API Token</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+
+  <!-- 2. TOTP 2FA 设置 -->
+  <div class="card">
+    <div class="card-title">管理员二步验证 (TOTP 2FA)</div>
+    {{if .TOTPEnabled}}
+    <p><span class="badge badge-ok">已开启 2FA</span></p>
+    <div class="flex-gap">
+      <input type="password" x-model="disablePass" placeholder="输入当前登录密码以关闭" style="max-width:240px;">
+      <button class="btn btn-danger" @click="disableTOTP()">关闭 2FA</button>
+    </div>
+    {{else}}
+    <p><span class="badge badge-skip">未开启</span></p>
+    <button class="btn btn-primary" @click="setupTOTP()" x-show="!totpSecret">初始化 2FA 密钥</button>
+    <template x-if="totpSecret">
+      <div>
+        <div class="alert alert-ok">
+          Secret: <code x-text="totpSecret"></code><br>
+          URI: <code x-text="totpURI" style="word-break:break-all;"></code>
+        </div>
+        <div class="flex-gap">
+          <input type="text" x-model="totpCode" placeholder="输入认证器显示的6位验证码" style="max-width:220px;">
+          <button class="btn btn-primary" @click="enableTOTP()">验证并开启</button>
+        </div>
+      </div>
+    </template>
+    {{end}}
+  </div>
+
+  <!-- 3. 通知告警渠道 -->
+  <div class="card">
+    <div class="card-title">全局告警通知渠道</div>
+    <form @submit.prevent="createChannel()" class="form-grid" style="margin-bottom:12px;">
+      <input type="text" x-model="chForm.name" placeholder="渠道名称，如 我的Telegram" required>
+      <select x-model="chForm.type">
+        <option value="webhook">通用 Webhook (POST JSON)</option>
+        <option value="telegram">Telegram Bot</option>
+        <option value="bark">Bark (iOS 推送)</option>
+      </select>
+      <template x-if="chForm.type === 'webhook'">
+        <input type="text" x-model="chForm.config.url" placeholder="Webhook URL" required>
+      </template>
+      <template x-if="chForm.type === 'bark'">
+        <input type="text" x-model="chForm.config.url" placeholder="Bark URL (https://api.day.app/<key>)" required>
+      </template>
+      <template x-if="chForm.type === 'telegram'">
+        <div class="flex-gap">
+          <input type="text" x-model="chForm.config.bot_token" placeholder="Bot Token" required>
+          <input type="text" x-model="chForm.config.chat_id" placeholder="Chat ID" required>
+        </div>
+      </template>
+      <div class="flex-gap">
+        <button type="button" class="btn" @click="testChannel()">发送测试</button>
+        <button type="submit" class="btn btn-primary">添加渠道</button>
+      </div>
+    </form>
+    <table>
+      <thead><tr><th>名称</th><th>类型</th><th>订阅事件</th><th>操作</th></tr></thead>
+      <tbody>
+        {{range .Channels}}
+        <tr>
+          <td>{{.Name}}</td><td><code>{{.Type}}</code></td><td><code>{{.EventsJSON}}</code></td>
+          <td><button class="btn btn-sm btn-danger" @click="delChannel('{{.ID}}')">删除</button></td>
+        </tr>
+        {{else}}
+        <tr><td colspan="4" class="muted">暂无通知渠道</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+
+  <!-- 4. 512MB 资源熔断参数 -->
+  <div class="card">
+    <div class="card-title">512MB 资源与并发保护参数</div>
+    <form @submit.prevent="saveLimits()" class="flex-gap">
+      <div><label>最大并发任务数</label><input type="number" x-model.number="limits.max_concurrent" min="1" max="16" style="width:120px;"></div>
+      <div><label>低内存熔断阈值 (MB)</label><input type="number" x-model.number="limits.alert_mem_threshold_mb" min="0" max="400" style="width:140px;"></div>
+      <div style="align-self:flex-end;"><button type="submit" class="btn btn-primary">保存生效</button></div>
+    </form>
+    <div class="muted" style="font-size:12px;margin-top:8px;">日志保留: {{.LogRetainDays}} 天 / 总上限 {{.MaxLogTotalMB}} MB</div>
+  </div>
+</div>
+
+<script>
+function settingsPage() {
+  return {
+    msg: '', ok: true, createdToken: '',
+    tokForm: { name: '', scope: 'operator', expires_days: 0 },
+    totpSecret: '', totpURI: '', totpCode: '', disablePass: '',
+    chForm: { name: '', type: 'webhook', config: {} },
+    limits: { max_concurrent: {{.MaxConcurrent}}, alert_mem_threshold_mb: {{.AlertMemMB}} },
+    async createToken() {
+      const res = await fetch('/api/v1/tokens', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(this.tokForm) });
+      const data = await res.json();
+      if (!res.ok) { this.ok = false; this.msg = data.error; return; }
+      this.createdToken = data.raw_token;
+      this.ok = true; this.msg = 'Token 已生成';
+    },
+    async revokeToken(id) {
+      const res = await fetch(`/api/v1/tokens/${id}`, { method: 'DELETE' });
+      if (res.ok) location.reload();
+    },
+    async setupTOTP() {
+      const res = await fetch('/api/v1/auth/totp/setup', { method: 'POST' });
+      const data = await res.json();
+      if (res.ok) { this.totpSecret = data.secret; this.totpURI = data.otpauth_uri; }
+    },
+    async enableTOTP() {
+      const res = await fetch('/api/v1/auth/totp/enable', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({code: this.totpCode}) });
+      const data = await res.json();
+      if (!res.ok) { this.ok = false; this.msg = data.error; return; }
+      location.reload();
+    },
+    async disableTOTP() {
+      const res = await fetch('/api/v1/auth/totp/disable', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({password: this.disablePass}) });
+      const data = await res.json();
+      if (!res.ok) { this.ok = false; this.msg = data.error; return; }
+      location.reload();
+    },
+    async testChannel() {
+      const res = await fetch('/api/v1/notify/channels/test', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(this.chForm) });
+      const data = await res.json();
+      this.ok = res.ok; this.msg = res.ok ? '测试通知发送成功' : (data.error || '发送失败');
+    },
+    async createChannel() {
+      const res = await fetch('/api/v1/notify/channels', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(this.chForm) });
+      if (res.ok) location.reload();
+    },
+    async delChannel(id) {
+      const res = await fetch(`/api/v1/notify/channels/${id}`, { method: 'DELETE' });
+      if (res.ok) location.reload();
+    },
+    async saveLimits() {
+      const res = await fetch('/api/v1/system/settings', { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(this.limits) });
+      this.ok = res.ok; this.msg = res.ok ? '限流参数已更新生效' : '保存失败';
+    }
+  };
+}
+</script>
+{{end}}

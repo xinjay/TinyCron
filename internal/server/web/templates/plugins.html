@@ -1,0 +1,86 @@
+{{define "content"}}
+<div x-data="pluginPage()">
+  <div class="card">
+    <div class="card-title">上传并热部署插件包（.tar.gz / .zip）</div>
+    <template x-if="msg"><div class="alert" :class="ok ? 'alert-ok' : 'alert-err'" x-text="msg"></div></template>
+    <form @submit.prevent="upload" class="flex-gap">
+      <input type="file" x-ref="file" accept=".tar.gz,.tgz,.zip" required style="max-width:360px;">
+      <button type="submit" class="btn btn-primary" :disabled="uploading">
+        <span x-text="uploading ? '校验上传中...' : '上传并热部署'"></span>
+      </button>
+    </form>
+    <div class="muted" style="font-size:12px;margin-top:8px;">
+      提示：binary 类型插件须通过 <code>tc plugin pack</code> 交叉编译为纯静态 linux/amd64 ELF 后上传。
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">已安装插件列表</div>
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>名称 / 版本</th>
+          <th>类型 / 入口</th>
+          <th>参数 Schema</th>
+          <th>状态</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Plugins}}
+        <tr>
+          <td><code>{{.ID}}</code></td>
+          <td><strong>{{.Name}}</strong> <span class="muted">v{{.Version}}</span><div class="muted" style="font-size:12px;">{{.Description}}</div></td>
+          <td>{{.RuntimeType}} / <code>{{.Entrypoint}}</code></td>
+          <td>
+            <span class="muted">{{len .Manifest.Params}} 参数, {{len .Manifest.Secrets}} Secrets</span>
+          </td>
+          <td>
+            {{if .Enabled}}<span class="badge badge-ok">已启用</span>{{else}}<span class="badge badge-skip">已禁用</span>{{end}}
+          </td>
+          <td class="flex-gap">
+            <button class="btn btn-sm" @click="toggle('{{.ID}}')">{{if .Enabled}}禁用{{else}}启用{{end}}</button>
+            <button class="btn btn-sm btn-danger" @click="del('{{.ID}}')">删除</button>
+          </td>
+        </tr>
+        {{else}}
+        <tr><td colspan="6" class="muted">尚未安装任何插件</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</div>
+<script>
+function pluginPage() {
+  return {
+    uploading: false, msg: '', ok: true,
+    async upload() {
+      const f = this.$refs.file.files[0];
+      if (!f) return;
+      this.uploading = true; this.msg = '';
+      const fd = new FormData();
+      fd.append('file', f);
+      try {
+        const res = await fetch('/api/v1/plugins/upload', {method: 'POST', body: fd});
+        const data = await res.json();
+        if (!res.ok) { this.ok = false; this.msg = data.error || '上传失败'; return; }
+        location.reload();
+      } catch (e) { this.ok = false; this.msg = '网络异常'; }
+      finally { this.uploading = false; }
+    },
+    async toggle(id) {
+      const res = await fetch(`/api/v1/plugins/${id}/toggle`, {method: 'POST'});
+      if (res.ok) location.reload();
+    },
+    async del(id) {
+      if (!confirm(`确定删除插件 ${id}？`)) return;
+      const res = await fetch(`/api/v1/plugins/${id}`, {method: 'DELETE'});
+      const data = await res.json();
+      if (!res.ok) { this.ok = false; this.msg = data.error || '删除失败'; return; }
+      location.reload();
+    }
+  };
+}
+</script>
+{{end}}

@@ -49,6 +49,8 @@ func run(rawArgs []string) int {
 		return handlePluginCmd(args[1:], jsonMode)
 	case "task":
 		return handleTaskCmd(args[1:], jsonMode)
+	case "runs":
+		return handleRunsCmd(args[1:], jsonMode)
 	case "logs":
 		return handleLogsCmd(args[1:], jsonMode)
 	default:
@@ -70,7 +72,11 @@ func printHelp() {
   plugin pack <dir> [-o pkg.tar.gz]             交叉编译 linux/amd64 静态二进制并校验打包
   plugin push <pkg.tar.gz>                      上传插件包到远程调度器热部署
   plugin list | delete <id>                     列出或删除已安装插件
-  task list | run <id> | toggle <id> | delete <id>   任务管理（详见阶段三完善）
+  task list | create | update | delete          任务增删改查
+  task set-secret <task_id> <key> --stdin       通过标准输入安全注入加密 Secret
+  task run <id> | toggle <id> | webhook-rotate <id>  手动运行、启停与 Webhook 轮换
+  runs list [--task <id>] [--status <st>]       查询运行流水记录
+  runs cancel <run_id>                          取消排队或强杀运行中任务
   logs <run_id> [-f]                            查看历史日志或实时 SSE 跟踪
   version                                       打印 CLI 版本`)
 }
@@ -125,48 +131,6 @@ func handleStatusCmd(jsonMode bool) int {
 		return failCLI(jsonMode, err)
 	}
 	outputJSON(status)
-	return 0
-}
-
-func handleTaskCmd(args []string, jsonMode bool) int {
-	if len(args) == 0 {
-		return failCLI(jsonMode, errors.New("用法: tc task <list|run|toggle|delete> [args]"))
-	}
-	cfg, err := loadCLIConfig()
-	if err != nil {
-		return failCLI(jsonMode, err)
-	}
-	client, err := NewAPIClient(cfg)
-	if err != nil {
-		return failCLI(jsonMode, err)
-	}
-
-	var res map[string]any
-	switch args[0] {
-	case "list":
-		err = client.DoJSON("GET", "/api/v1/tasks", nil, &res)
-	case "run":
-		if len(args) < 2 {
-			return failCLI(jsonMode, errors.New("请指定 task_id"))
-		}
-		err = client.DoJSON("POST", "/api/v1/tasks/"+args[1]+"/run", nil, &res)
-	case "toggle":
-		if len(args) < 2 {
-			return failCLI(jsonMode, errors.New("请指定 task_id"))
-		}
-		err = client.DoJSON("POST", "/api/v1/tasks/"+args[1]+"/toggle", nil, &res)
-	case "delete":
-		if len(args) < 2 {
-			return failCLI(jsonMode, errors.New("请指定 task_id"))
-		}
-		err = client.DoJSON("DELETE", "/api/v1/tasks/"+args[1], nil, &res)
-	default:
-		return failCLI(jsonMode, fmt.Errorf("未知命令: task %s", args[0]))
-	}
-	if err != nil {
-		return failCLI(jsonMode, err)
-	}
-	outputJSON(res)
 	return 0
 }
 

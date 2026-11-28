@@ -1,0 +1,27 @@
+server:
+  # 生产环境填写已解析到本机公网 IP 的域名，启用自动 HTTPS (Let's Encrypt)
+  # 留空则进入本地/隧道安全模式，仅监听 listen_addr
+  domain: ""
+  listen_addr: "127.0.0.1:8080"
+  acme_email: ""
+  # 可选：若不使用 ACME，也可手动指定本地证书路径
+  cert_file: ""
+  key_file: ""
+
+storage:
+  data_dir: "/opt/tinycron/data"
+  log_retention_days: 14
+  max_log_total_mb: 200
+  max_run_log_bytes: 1048576
+
+scheduler:
+  # 512MB VPS 建议并发上限为 2
+  max_concurrent: 2
+  # 宿主机可用内存低于此值（MB）时拒绝新任务并触发告警
+  alert_mem_threshold_mb: 64
+  grace_kill_sec: 5
+
+security:
+  session_ttl_hours: 168
+  login_max_failures: 5
+  login_lock_minutes: 10

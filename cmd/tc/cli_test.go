@@ -6,7 +6,16 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/tinycron/tinycron/internal/config"
+	"github.com/tinycron/tinycron/internal/crypto"
+	"github.com/tinycron/tinycron/internal/notify"
+	"github.com/tinycron/tinycron/internal/scheduler"
+	"github.com/tinycron/tinycron/internal/server"
+	"github.com/tinycron/tinycron/internal/storage"
 )
 
 func TestPluginInitTestAndPackWorkflow(t *testing.T) {
@@ -56,4 +65,91 @@ func TestExampleHelloHTTPWithLocalServer(t *testing.T) {
 	if code := run([]string{"plugin", "test", exampleDir, "--input", inputPath}); code != 0 {
 		t.Fatalf("hello-http local test failed with code %d", code)
 	}
+}
+
+func TestTCRemoteEndToEndWithServer(t *testing.T) {
+	tmp := t.TempDir()
+	cfg := config.Default()
+	cfg.Storage.DataDir = tmp
+	if err := cfg.EnsureDirs(); err != nil {
+		t.Fatal(err)
+	}
+	st, err := storage.Open(cfg.DBPath(), cfg.LogsDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	key, _, _ := crypto.LoadOrCreateMasterKey("", cfg.MasterKeyPath())
+	notifier := notify.NewDispatcher(st, key)
+	defer notifier.Close()
+	sched := scheduler.NewEngine(cfg, st, key, notifier)
+	if err := sched.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer sched.Stop()
+
+	srv, err := server.New(cfg, st, key, sched, notifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	rawTok, prefix, hash, _ := crypto.GenerateScopedToken("admin")
+	if err := st.CreateAPIToken(&storage.APIToken{
+		ID: "tok_cli_e2e", Name: "e2e", TokenPrefix: prefix, TokenHash: hash, Scope: "admin",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("TC_ENDPOINT", ts.URL)
+	t.Setenv("TC_TOKEN", rawTok)
+
+	// 1. 打包并推送插件
+	pkgPath := filepath.Join(t.TempDir(), "hello.tar.gz")
+	if code := run([]string{"plugin", "pack", filepath.Join("..", "..", "examples", "hello-http"), "-o", pkgPath, "--json"}); code != 0 {
+		t.Fatalf("pack failed: %d", code)
+	}
+	if code := run([]string{"plugin", "push", pkgPath, "--json"}); code != 0 {
+		t.Fatalf("push failed: %d", code)
+	}
+
+	// 2. 创建任务
+	if code := run([]string{"task", "create", "--plugin", "hello-http", "--name", "cli-job", "--cron", "*/5 * * * *", "--config", `{"url":"https://example.com"}`, "--json"}); code != 0 {
+		t.Fatalf("task create failed: %d", code)
+	}
+	tasks, err := st.ListTasks()
+	if err != nil || len(tasks) != 1 {
+		t.Fatalf("expected 1 task, got %d err=%v", len(tasks), err)
+	}
+
+	// 3. 通过 stdin 注入 Secret（验证不留命令行）
+	oldStdin := os.Stdin
+	r, w, _ := os.Pipe()
+	_, _ = w.WriteString("Bearer from-stdin-secret\n")
+	_ = w.Close()
+	os.Stdin = r
+	code := run([]string{"task", "set-secret", tasks[0].ID, "auth_header", "--stdin", "--json"})
+	os.Stdin = oldStdin
+	_ = r.Close()
+	if code != 0 {
+		t.Fatalf("set-secret failed: %d", code)
+	}
+
+	// 验证数据库已加密存储 Secret 且能解密还原
+	updated, _ := st.GetTask(tasks[0].ID)
+	plainSec, decErr := crypto.DecryptGCM(key, updated.SecretsEnc)
+	if decErr != nil || !strings.Contains(string(plainSec), "from-stdin-secret") {
+		t.Fatalf("expected encrypted secret stored, got err=%v plain=%s", decErr, plainSec)
+	}
+
+	// 4. 查询 status 与 runs list
+	if code := run([]string{"status", "--json"}); code != 0 {
+		t.Fatalf("status failed: %d", code)
+	}
+	if code := run([]string{"runs", "list", "--task", tasks[0].ID, "--limit", "5", "--json"}); code != 0 {
+		t.Fatalf("runs list failed: %d", code)
+	}
+	_ = time.Millisecond
 }
