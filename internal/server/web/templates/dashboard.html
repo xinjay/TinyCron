@@ -37,34 +37,36 @@
       <span>最近执行流水</span>
       <a href="/runs" class="btn btn-sm">查看全部</a>
     </div>
-    <table>
-      <thead>
-        <tr>
-          <th>Run ID</th>
-          <th>任务 / 插件</th>
-          <th>触发源</th>
-          <th>状态</th>
-          <th>耗时</th>
-          <th>摘要 / 错误</th>
-          <th>开始时间</th>
-        </tr>
-      </thead>
-      <tbody>
-        {{range .Runs}}
-        <tr>
-          <td><a href="/runs/{{.ID}}"><code>{{.ID}}</code></a></td>
-          <td>{{.TaskID}} <span class="muted">({{.PluginID}})</span></td>
-          <td>{{.TriggerType}}</td>
-          <td><span class="badge {{statusBadge .Status}}">{{.Status}}</span></td>
-          <td>{{fmtDurPtr .DurationMs}}</td>
-          <td>{{if .Summary}}{{.Summary}}{{else if .ErrorMsg}}<span class="log-err">{{.ErrorMsg}}</span>{{else}}-{{end}}</td>
-          <td>{{fmtTime .StartedAt}}</td>
-        </tr>
-        {{else}}
-        <tr><td colspan="7" class="muted">暂无执行记录</td></tr>
-        {{end}}
-      </tbody>
-    </table>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Run ID</th>
+            <th>任务 / 插件</th>
+            <th>触发源</th>
+            <th>状态</th>
+            <th>耗时</th>
+            <th>摘要 / 错误</th>
+            <th>开始时间</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Runs}}
+          <tr>
+            <td><a href="/runs/{{.ID}}"><code>{{.ID}}</code></a></td>
+            <td>{{.TaskID}} <span class="muted">({{.PluginID}})</span></td>
+            <td>{{.TriggerType}}</td>
+            <td><span class="badge {{statusBadge .Status}}">{{.Status}}</span></td>
+            <td>{{fmtDurPtr .DurationMs}}</td>
+            <td class="wrap-col">{{if .Summary}}{{.Summary}}{{else if .ErrorMsg}}<span class="log-err">{{.ErrorMsg}}</span>{{else}}-{{end}}</td>
+            <td>{{fmtTime .StartedAt}}</td>
+          </tr>
+          {{else}}
+          <tr><td colspan="7" class="muted">暂无执行记录</td></tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
   </div>
 </div>
 {{end}}

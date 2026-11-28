@@ -6,40 +6,44 @@
       <button class="btn btn-primary btn-sm" @click="openCreate()">+ 新建任务</button>
     </div>
     <template x-if="notice"><div class="alert" :class="noticeOk ? 'alert-ok' : 'alert-err'" x-text="notice"></div></template>
-    <table>
-      <thead>
-        <tr>
-          <th>任务名称</th>
-          <th>插件</th>
-          <th>Cron 表达式</th>
-          <th>策略 / 超时</th>
-          <th>状态</th>
-          <th>下次执行</th>
-          <th>操作</th>
-        </tr>
-      </thead>
-      <tbody>
-        {{range .Tasks}}
-        <tr>
-          <td><strong>{{.Name}}</strong><div class="muted" style="font-size:12px;"><code>{{.ID}}</code></div></td>
-          <td><code>{{.PluginID}}</code></td>
-          <td><code>{{if .CronExpr}}{{.CronExpr}}{{else}}(仅手动/Webhook){{end}}</code></td>
-          <td>{{.OverlapPolicy}} / {{.TimeoutSec}}s</td>
-          <td>{{if .Enabled}}<span class="badge badge-ok">运行中</span>{{else}}<span class="badge badge-skip">已暂停</span>{{end}}</td>
-          <td>{{fmtTimePtr .NextRunAt}}</td>
-          <td class="flex-gap">
-            <button class="btn btn-sm btn-primary" @click="runNow('{{.ID}}')">立即运行</button>
-            <button class="btn btn-sm" @click="openEdit('{{.ID}}')">编辑</button>
-            <button class="btn btn-sm" @click="rotateHook('{{.ID}}')">Webhook</button>
-            <button class="btn btn-sm" @click="toggle('{{.ID}}')">{{if .Enabled}}暂停{{else}}启用{{end}}</button>
-            <button class="btn btn-sm btn-danger" @click="del('{{.ID}}')">删除</button>
-          </td>
-        </tr>
-        {{else}}
-        <tr><td colspan="7" class="muted">暂无调度任务，请点击右上角新建任务</td></tr>
-        {{end}}
-      </tbody>
-    </table>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>任务名称</th>
+            <th>插件</th>
+            <th>Cron 表达式</th>
+            <th>策略 / 超时</th>
+            <th>状态</th>
+            <th>下次执行</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Tasks}}
+          <tr>
+            <td class="wrap-col"><strong>{{.Name}}</strong><div class="muted" style="font-size:12px;"><code>{{.ID}}</code></div></td>
+            <td><code>{{.PluginID}}</code></td>
+            <td><code>{{if .CronExpr}}{{.CronExpr}}{{else}}(仅手动/Webhook){{end}}</code></td>
+            <td>{{.OverlapPolicy}} / {{.TimeoutSec}}s</td>
+            <td>{{if .Enabled}}<span class="badge badge-ok">运行中</span>{{else}}<span class="badge badge-skip">已暂停</span>{{end}}</td>
+            <td>{{fmtTimePtr .NextRunAt}}</td>
+            <td>
+              <div class="flex-gap">
+                <button class="btn btn-sm btn-primary" @click="runNow('{{.ID}}')">立即运行</button>
+                <button class="btn btn-sm" @click="openEdit('{{.ID}}')">编辑</button>
+                <button class="btn btn-sm" @click="rotateHook('{{.ID}}')">Webhook</button>
+                <button class="btn btn-sm" @click="toggle('{{.ID}}')">{{if .Enabled}}暂停{{else}}启用{{end}}</button>
+                <button class="btn btn-sm btn-danger" @click="del('{{.ID}}')">删除</button>
+              </div>
+            </td>
+          </tr>
+          {{else}}
+          <tr><td colspan="7" class="muted">暂无调度任务，请点击右上角新建任务</td></tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
   </div>
 
   <!-- 新建 / 编辑任务表单 -->

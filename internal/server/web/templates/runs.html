@@ -2,7 +2,7 @@
 <div class="card">
   <div class="card-title">
     <span>执行流水记录</span>
-    <form method="GET" action="/runs" class="flex-gap">
+    <form method="GET" action="/runs" class="flex-gap mobile-stack">
       <select name="task_id" style="width:180px;">
         <option value="">全部任务</option>
         {{range .Tasks}}
@@ -22,36 +22,38 @@
     </form>
   </div>
 
-  <table>
-    <thead>
-      <tr>
-        <th>Run ID</th>
-        <th>任务</th>
-        <th>触发方式 / 重试</th>
-        <th>状态 / 退出码</th>
-        <th>耗时</th>
-        <th>摘要 / 错误</th>
-        <th>开始时间</th>
-      </tr>
-    </thead>
-    <tbody>
-      {{range .Runs}}
-      <tr>
-        <td><a href="/runs/{{.ID}}"><code>{{.ID}}</code></a></td>
-        <td><code>{{.TaskID}}</code></td>
-        <td>{{.TriggerType}} (#{{.Attempt}})</td>
-        <td>
-          <span class="badge {{statusBadge .Status}}">{{.Status}}</span>
-          {{if .ExitCode}}<span class="muted">({{fmtExitCode .ExitCode}})</span>{{end}}
-        </td>
-        <td>{{fmtDurPtr .DurationMs}}</td>
-        <td>{{if .Summary}}{{.Summary}}{{else if .ErrorMsg}}<span class="log-err">{{.ErrorMsg}}</span>{{else}}-{{end}}</td>
-        <td>{{fmtTime .StartedAt}}</td>
-      </tr>
-      {{else}}
-      <tr><td colspan="7" class="muted">暂无匹配的运行记录</td></tr>
-      {{end}}
-    </tbody>
-  </table>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Run ID</th>
+          <th>任务</th>
+          <th>触发方式 / 重试</th>
+          <th>状态 / 退出码</th>
+          <th>耗时</th>
+          <th>摘要 / 错误</th>
+          <th>开始时间</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Runs}}
+        <tr>
+          <td><a href="/runs/{{.ID}}"><code>{{.ID}}</code></a></td>
+          <td><code>{{.TaskID}}</code></td>
+          <td>{{.TriggerType}} (#{{.Attempt}})</td>
+          <td>
+            <span class="badge {{statusBadge .Status}}">{{.Status}}</span>
+            {{if .ExitCode}}<span class="muted">({{fmtExitCode .ExitCode}})</span>{{end}}
+          </td>
+          <td>{{fmtDurPtr .DurationMs}}</td>
+          <td class="wrap-col">{{if .Summary}}{{.Summary}}{{else if .ErrorMsg}}<span class="log-err">{{.ErrorMsg}}</span>{{else}}-{{end}}</td>
+          <td>{{fmtTime .StartedAt}}</td>
+        </tr>
+        {{else}}
+        <tr><td colspan="7" class="muted">暂无匹配的运行记录</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
 </div>
 {{end}}

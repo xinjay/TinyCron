@@ -14,8 +14,12 @@
 }
 
 * { box-sizing: border-box; }
-body {
+[x-cloak] { display: none !important; }
+
+html, body {
   margin: 0;
+  padding: 0;
+  overflow-x: hidden;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   background: var(--bg);
   color: var(--text);
@@ -25,6 +29,7 @@ body {
 
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
+code { word-break: break-word; overflow-wrap: anywhere; }
 
 .topbar {
   background: var(--surface);
@@ -33,15 +38,24 @@ a:hover { text-decoration: underline; }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 54px;
+  min-height: 54px;
+  gap: 12px;
 }
-.brand { font-weight: 700; font-size: 16px; color: #fff; letter-spacing: 0.4px; }
-.nav { display: flex; gap: 6px; align-items: center; }
+.topbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 54px;
+}
+.brand { font-weight: 700; font-size: 16px; color: #fff; letter-spacing: 0.4px; white-space: nowrap; }
+.nav-toggle { display: none; }
+.nav { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .nav a {
   padding: 6px 12px;
   border-radius: 6px;
   color: var(--muted);
   font-weight: 500;
+  white-space: nowrap;
 }
 .nav a.active, .nav a:hover { background: var(--surface-2); color: #fff; text-decoration: none; }
 
@@ -54,8 +68,18 @@ a:hover { text-decoration: underline; }
   border-radius: var(--radius);
   padding: 16px;
   margin-bottom: 16px;
+  min-width: 0;
 }
-.card-title { font-size: 15px; font-weight: 600; margin: 0 0 12px; display: flex; justify-content: space-between; align-items: center; }
+.card-title {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0 0 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
 .stat-label { color: var(--muted); font-size: 12px; }
 .stat-val { font-size: 24px; font-weight: 700; margin-top: 4px; }
 
@@ -64,19 +88,25 @@ a:hover { text-decoration: underline; }
 .progress-bar.warn { background: var(--warn); }
 .progress-bar.err { background: var(--err); }
 
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
-th { color: var(--muted); font-weight: 600; }
+th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+td.nowrap, th.nowrap { white-space: nowrap; }
 tr:hover td { background: rgba(255,255,255,0.02); }
 
-.badge { display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: 11px; font-weight: 600; }
+.badge { display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: 11px; font-weight: 600; white-space: nowrap; }
 .badge-ok { background: rgba(34,197,94,0.18); color: #4ade80; }
 .badge-run { background: rgba(56,189,248,0.18); color: #38bdf8; }
 .badge-skip { background: rgba(245,158,11,0.18); color: #fbbf24; }
 .badge-err { background: rgba(239,68,68,0.18); color: #f87171; }
 
 .btn {
-  display: inline-flex; align-items: center; gap: 6px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   border: 1px solid var(--border);
   background: var(--surface-2);
   color: var(--text);
@@ -84,12 +114,13 @@ tr:hover td { background: rgba(255,255,255,0.02); }
   border-radius: 6px;
   cursor: pointer;
   font-size: 13px;
+  white-space: nowrap;
 }
-.btn:hover { border-color: var(--accent); }
+.btn:hover { border-color: var(--accent); text-decoration: none; }
 .btn-primary { background: var(--accent); color: #082f49; border-color: var(--accent); font-weight: 600; }
 .btn-primary:hover { background: var(--accent-hover); }
 .btn-danger { background: rgba(239,68,68,0.15); color: #fca5a5; border-color: rgba(239,68,68,0.4); }
-.btn-sm { padding: 3px 8px; font-size: 12px; }
+.btn-sm { padding: 4px 10px; font-size: 12px; }
 
 input, select, textarea {
   width: 100%;
@@ -101,7 +132,7 @@ input, select, textarea {
   font-size: 13px;
   font-family: inherit;
 }
-input[type="checkbox"] { width: auto; }
+input[type="checkbox"] { width: auto; min-height: auto; }
 label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
 .form-row { margin-bottom: 12px; }
 .form-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
@@ -123,6 +154,64 @@ label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px
 .log-info { color: #cbd5e1; }
 .muted { color: var(--muted); }
 .flex-gap { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.alert { padding: 10px 12px; border-radius: 6px; margin-bottom: 12px; font-size: 13px; }
+.alert {
+  padding: 10px 12px;
+  border-radius: 6px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
 .alert-err { background: rgba(239,68,68,0.15); border: 1px solid rgba(239,68,68,0.4); color: #fca5a5; }
 .alert-ok { background: rgba(34,197,94,0.15); border: 1px solid rgba(34,197,94,0.4); color: #86efac; }
+
+/* 移动端响应式适配 */
+@media (max-width: 768px) {
+  .topbar {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 0 14px;
+    gap: 0;
+  }
+  .topbar-row { width: 100%; }
+  .nav-toggle { display: inline-flex; }
+  .nav {
+    display: none;
+    flex-direction: column;
+    align-items: stretch;
+    padding: 4px 0 12px;
+    border-top: 1px solid var(--border);
+    gap: 6px;
+  }
+  .nav.open { display: flex; }
+  .nav a, .nav .btn {
+    width: 100%;
+    padding: 10px 12px;
+    justify-content: flex-start;
+    min-height: 40px;
+  }
+
+  .container { margin: 14px auto; padding: 0 12px; }
+  .grid { grid-template-columns: 1fr; gap: 12px; }
+  .form-grid { grid-template-columns: 1fr; }
+  .card { padding: 14px 12px; margin-bottom: 12px; }
+  .stat-val { font-size: 21px; }
+
+  /* 防止 iOS Safari 聚焦输入框自动放大 */
+  input, select, textarea { font-size: 16px; min-height: 40px; }
+  .btn { min-height: 38px; }
+  .btn-sm { min-height: 32px; }
+
+  /* 移动端下内联筛选/配置表单自动全宽栈式排列 */
+  .mobile-stack { flex-direction: column; align-items: stretch !important; width: 100%; }
+  .mobile-stack > *, .mobile-stack input, .mobile-stack select, .mobile-stack button {
+    max-width: none !important;
+    width: 100% !important;
+  }
+
+  th, td { padding: 8px 6px; font-size: 12px; }
+  td { white-space: nowrap; }
+  td.wrap-col { white-space: normal; min-width: 140px; }
+
+  .terminal { max-height: 60vh; font-size: 11.5px; padding: 10px; }
+}
