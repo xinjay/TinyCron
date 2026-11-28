@@ -5,8 +5,8 @@
 *.zip
 /bin/
 /dist/
-tinycron
-tc
+/tinycron
+/tc
 
 # 运行时数据与敏感密钥
 /data/
