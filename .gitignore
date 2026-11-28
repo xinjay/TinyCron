@@ -1,0 +1,23 @@
+# 编译产物与临时包
+*.exe
+*.tar.gz
+*.tgz
+*.zip
+/bin/
+/dist/
+tinycron
+tc
+
+# 运行时数据与敏感密钥
+/data/
+*.db
+*.db-wal
+*.db-shm
+master.key
+.env
+
+# 编辑器与系统文件
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

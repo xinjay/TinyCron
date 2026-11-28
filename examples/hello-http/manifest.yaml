@@ -1,0 +1,33 @@
+id: hello-http
+name: HTTP 接口拨测示例
+version: 1.0.0
+description: 探测目标 HTTP/HTTPS 接口状态码与响应延迟
+runtime: binary
+entrypoint: hello-http
+default_timeout_sec: 30
+max_recommended_mem_mb: 16
+
+params:
+  - key: url
+    label: 目标 URL
+    type: string
+    required: true
+    description: 需要检测的完整 HTTP/HTTPS 地址
+  - key: method
+    label: 请求方法
+    type: select
+    default: GET
+    options:
+      - GET
+      - HEAD
+      - POST
+  - key: expect_status
+    label: 预期状态码
+    type: int
+    default: 200
+
+secrets:
+  - key: auth_header
+    label: Authorization 请求头
+    required: false
+    description: 可选的认证 Token（通过 stdin 加密通道注入）
