@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -81,6 +82,16 @@ func failCLI(jsonMode bool, err error) int {
 		fmt.Fprintf(os.Stderr, "错误: %v\n", err)
 	}
 	return 1
+}
+
+// readJSONFile 读取本地 JSON 文件并自动剥离 Windows UTF-8 BOM。
+func readJSONFile(path string, dst any) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
+	return json.Unmarshal(raw, dst)
 }
 
 // parseFlagsFlex 允许 flag 出现在位置参数之前或之后（弥补标准库 flag 遇到首个位置参数即停止的限制）。

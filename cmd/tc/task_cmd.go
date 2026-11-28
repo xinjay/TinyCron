@@ -82,11 +82,7 @@ func cmdTaskCreate(client *APIClient, args []string, jsonMode bool) int {
 
 	payload := map[string]any{}
 	if *filePath != "" {
-		raw, err := os.ReadFile(*filePath)
-		if err != nil {
-			return failCLI(jsonMode, err)
-		}
-		if err := json.Unmarshal(raw, &payload); err != nil {
+		if err := readJSONFile(*filePath, &payload); err != nil {
 			return failCLI(jsonMode, fmt.Errorf("解析任务 JSON 失败: %w", err))
 		}
 	} else {
@@ -108,12 +104,8 @@ func cmdTaskCreate(client *APIClient, args []string, jsonMode bool) int {
 	}
 
 	if *secretsFile != "" {
-		secRaw, err := os.ReadFile(*secretsFile)
-		if err != nil {
-			return failCLI(jsonMode, err)
-		}
 		var secMap map[string]any
-		if err := json.Unmarshal(secRaw, &secMap); err != nil {
+		if err := readJSONFile(*secretsFile, &secMap); err != nil {
 			return failCLI(jsonMode, fmt.Errorf("解析 secrets 文件失败: %w", err))
 		}
 		payload["secrets"] = secMap
@@ -136,12 +128,8 @@ func cmdTaskUpdate(client *APIClient, args []string, jsonMode bool) int {
 	if fs.NArg() < 1 || *filePath == "" {
 		return failCLI(jsonMode, errors.New("用法: tc task update <task_id> --file task.json"))
 	}
-	raw, err := os.ReadFile(*filePath)
-	if err != nil {
-		return failCLI(jsonMode, err)
-	}
 	var payload map[string]any
-	if err := json.Unmarshal(raw, &payload); err != nil {
+	if err := readJSONFile(*filePath, &payload); err != nil {
 		return failCLI(jsonMode, err)
 	}
 	var res map[string]any
