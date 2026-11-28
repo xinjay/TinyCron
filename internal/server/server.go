@@ -60,9 +60,18 @@ func New(cfg *config.Config, store *storage.Store, masterKey []byte, sched *sche
 	return s, nil
 }
 
-// Handler 返回完整路由 Handler，便于测试时直接挂载到 httptest.Server。
+// Handler 返回带安全响应头的完整路由 Handler，便于测试时直接挂载到 httptest.Server。
 func (s *Server) Handler() http.Handler {
-	return s.mux
+	return withSecurityHeaders(s.mux)
+}
+
+func withSecurityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "same-origin")
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) registerRoutes() {
@@ -148,7 +157,7 @@ func (s *Server) Start() error {
 
 		s.httpSrv = &http.Server{
 			Addr:              ":443",
-			Handler:           s.mux,
+			Handler:           s.Handler(),
 			ReadHeaderTimeout: 15 * time.Second,
 			TLSConfig: &tls.Config{
 				GetCertificate: m.GetCertificate,
@@ -162,7 +171,7 @@ func (s *Server) Start() error {
 	if s.cfg.Server.CertFile != "" && s.cfg.Server.KeyFile != "" {
 		s.httpSrv = &http.Server{
 			Addr:              s.cfg.Server.ListenAddr,
-			Handler:           s.mux,
+			Handler:           s.Handler(),
 			ReadHeaderTimeout: 15 * time.Second,
 			TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},
 		}
@@ -179,7 +188,7 @@ func (s *Server) Start() error {
 	}
 	s.httpSrv = &http.Server{
 		Addr:              addr,
-		Handler:           s.mux,
+		Handler:           s.Handler(),
 		ReadHeaderTimeout: 15 * time.Second,
 	}
 	slog.Info("启动本地 HTTP 服务", "addr", addr)

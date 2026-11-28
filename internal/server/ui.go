@@ -36,6 +36,12 @@ func templateFuncs() template.FuncMap {
 			}
 			return fmt.Sprintf("%.2fs", float64(*ms)/1000.0)
 		},
+		"fmtExitCode": func(code *int) string {
+			if code == nil {
+				return ""
+			}
+			return fmt.Sprintf("%d", *code)
+		},
 		"statusBadge": func(st string) string {
 			switch st {
 			case "success":

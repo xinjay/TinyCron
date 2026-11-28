@@ -107,7 +107,7 @@ func TestScopedTokensPluginUploadTasksAndWebhook(t *testing.T) {
 	}
 	loginRes.Body.Close()
 
-	// 检查所有 Web UI 页面渲染无 500
+	// 检查所有 Web UI 页面渲染无 500 且携带安全响应头
 	for _, p := range []string{"/", "/plugins", "/tasks", "/runs", "/settings"} {
 		pageRes, err := client.Get(ts.URL + p)
 		if err != nil {
@@ -117,6 +117,9 @@ func TestScopedTokensPluginUploadTasksAndWebhook(t *testing.T) {
 		pageRes.Body.Close()
 		if pageRes.StatusCode != http.StatusOK || len(bodyBytes) < 100 {
 			t.Fatalf("page %s render failed: status=%d len=%d", p, pageRes.StatusCode, len(bodyBytes))
+		}
+		if pageRes.Header.Get("X-Frame-Options") != "DENY" || pageRes.Header.Get("X-Content-Type-Options") != "nosniff" {
+			t.Fatalf("missing security headers on %s", p)
 		}
 	}
 
@@ -236,5 +239,21 @@ func TestScopedTokensPluginUploadTasksAndWebhook(t *testing.T) {
 	evilRes.Body.Close()
 	if evilRes.StatusCode != http.StatusForbidden {
 		t.Fatalf("expected 403 for forged Referer CSRF attempt, got %d", evilRes.StatusCode)
+	}
+
+	// 验证 /runs 页面正确解引用 ExitCode 指针（显示 (0) 而非指针地址 0x...）
+	exitZero := 0
+	_ = st.CreateTaskRun(&storage.TaskRun{
+		ID: "run_exit_render", TaskID: cData.Task.ID, PluginID: "hello-http",
+		TriggerType: "manual", Status: "success", ExitCode: &exitZero, Attempt: 1,
+	})
+	runsPage, err := client.Get(ts.URL + "/runs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runsHTML, _ := io.ReadAll(runsPage.Body)
+	runsPage.Body.Close()
+	if !strings.Contains(string(runsHTML), "(0)") || strings.Contains(string(runsHTML), "(0x") {
+		t.Fatalf("expected dereferenced exit code (0) in /runs HTML")
 	}
 }

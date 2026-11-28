@@ -182,9 +182,14 @@ function taskPage() {
       this.form.secrets = {};
     },
     async saveTask() {
-      const url = this.form.id ? `/api/v1/tasks/${this.form.id}` : '/api/v1/tasks';
-      const method = this.form.id ? 'PUT' : 'POST';
-      const res = await fetch(url, { method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(this.form) });
+      const payload = Object.assign({}, this.form, {
+        timeout_sec: Number(this.form.timeout_sec) || 60,
+        max_retries: Number(this.form.max_retries) || 0,
+        retry_delay_sec: Number(this.form.retry_delay_sec) || 10
+      });
+      const url = payload.id ? `/api/v1/tasks/${payload.id}` : '/api/v1/tasks';
+      const method = payload.id ? 'PUT' : 'POST';
+      const res = await fetch(url, { method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload) });
       const data = await res.json();
       if (!res.ok) { this.noticeOk = false; this.notice = data.error || '保存失败'; return; }
       location.reload();

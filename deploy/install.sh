@@ -17,13 +17,15 @@ echo "==> 创建工作目录 ${APP_DIR}"
 mkdir -p "${APP_DIR}/data"
 chmod 750 "${APP_DIR}" "${APP_DIR}/data"
 
-echo "==> 安装二进制到 ${INSTALL_BIN}"
-install -m 0755 "$BIN_SRC" "$INSTALL_BIN"
+echo "==> 原子安装二进制到 ${INSTALL_BIN}"
+TMP_BIN="${INSTALL_BIN}.new.$$"
+install -m 0755 "$BIN_SRC" "$TMP_BIN"
 
 # 授予绑定 80/443 低端口能力（兼容 CentOS 7）
 if command -v setcap >/dev/null 2>&1; then
-  setcap 'cap_net_bind_service=+ep' "$INSTALL_BIN" || true
+  setcap 'cap_net_bind_service=+ep' "$TMP_BIN" || true
 fi
+mv -f "$TMP_BIN" "$INSTALL_BIN"
 
 if [[ ! -f "$CFG_FILE" ]]; then
   echo "==> 初始化默认配置文件 ${CFG_FILE}"

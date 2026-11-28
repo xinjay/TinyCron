@@ -42,7 +42,7 @@
         <td>{{.TriggerType}} (#{{.Attempt}})</td>
         <td>
           <span class="badge {{statusBadge .Status}}">{{.Status}}</span>
-          {{if .ExitCode}}<span class="muted">({{.ExitCode}})</span>{{end}}
+          {{if .ExitCode}}<span class="muted">({{fmtExitCode .ExitCode}})</span>{{end}}
         </td>
         <td>{{fmtDurPtr .DurationMs}}</td>
         <td>{{if .Summary}}{{.Summary}}{{else if .ErrorMsg}}<span class="log-err">{{.ErrorMsg}}</span>{{else}}-{{end}}</td>

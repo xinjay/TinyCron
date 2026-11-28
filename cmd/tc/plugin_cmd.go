@@ -83,8 +83,12 @@ secrets:
 `, id, id, id)
 
 	goModContent := "module " + id + "\n\ngo 1.22\n\nrequire github.com/tinycron/tinycron/sdk v0.0.0\n"
-	if *sdkPath != "" {
-		absSDK, err := filepath.Abs(*sdkPath)
+	resolvedSDK := *sdkPath
+	if resolvedSDK == "" {
+		resolvedSDK = detectLocalSDKDir()
+	}
+	if resolvedSDK != "" {
+		absSDK, err := filepath.Abs(resolvedSDK)
 		if err != nil {
 			return failCLI(jsonMode, err)
 		}
@@ -148,6 +152,26 @@ func main() {
 		fmt.Printf("插件脚手架已生成在 %s\n", dir)
 	}
 	return 0
+}
+
+func detectLocalSDKDir() string {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	cur := cwd
+	for i := 0; i < 5; i++ {
+		cand := filepath.Join(cur, "sdk", "go.mod")
+		if _, err := os.Stat(cand); err == nil {
+			return filepath.Join(cur, "sdk")
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	return ""
 }
 
 func cmdPluginTest(args []string, jsonMode bool) int {

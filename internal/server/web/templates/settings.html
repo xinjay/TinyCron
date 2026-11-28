@@ -72,7 +72,7 @@
     <div class="card-title">全局告警通知渠道</div>
     <form @submit.prevent="createChannel()" class="form-grid" style="margin-bottom:12px;">
       <input type="text" x-model="chForm.name" placeholder="渠道名称，如 我的Telegram" required>
-      <select x-model="chForm.type">
+      <select x-model="chForm.type" @change="chForm.config = {}">
         <option value="webhook">通用 Webhook (POST JSON)</option>
         <option value="telegram">Telegram Bot</option>
         <option value="bark">Bark (iOS 推送)</option>
@@ -130,11 +130,16 @@ function settingsPage() {
     chForm: { name: '', type: 'webhook', config: {} },
     limits: { max_concurrent: {{.MaxConcurrent}}, alert_mem_threshold_mb: {{.AlertMemMB}} },
     async createToken() {
-      const res = await fetch('/api/v1/tokens', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(this.tokForm) });
+      const payload = {
+        name: this.tokForm.name,
+        scope: this.tokForm.scope,
+        expires_days: Number(this.tokForm.expires_days) || 0
+      };
+      const res = await fetch('/api/v1/tokens', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) });
       const data = await res.json();
       if (!res.ok) { this.ok = false; this.msg = data.error; return; }
       this.createdToken = data.raw_token;
-      this.ok = true; this.msg = 'Token 已生成';
+      this.ok = true; this.msg = 'Token 已生成（复制后刷新页面即可在下方列表查看）';
     },
     async revokeToken(id) {
       const res = await fetch(`/api/v1/tokens/${id}`, { method: 'DELETE' });
@@ -171,8 +176,13 @@ function settingsPage() {
       if (res.ok) location.reload();
     },
     async saveLimits() {
-      const res = await fetch('/api/v1/system/settings', { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(this.limits) });
-      this.ok = res.ok; this.msg = res.ok ? '限流参数已更新生效' : '保存失败';
+      const payload = {
+        max_concurrent: Number(this.limits.max_concurrent) || 2,
+        alert_mem_threshold_mb: Number(this.limits.alert_mem_threshold_mb) || 0
+      };
+      const res = await fetch('/api/v1/system/settings', { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) });
+      const data = await res.json();
+      this.ok = res.ok; this.msg = res.ok ? '限流参数已更新生效' : (data.error || '保存失败');
     }
   };
 }
