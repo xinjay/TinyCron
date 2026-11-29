@@ -83,7 +83,7 @@
                 <button
                   type="button"
                   class="btn btn-sm btn-primary"
-                  :disabled="!item.supported || installingId === item.id || (item.installed_version && !item.update_available)"
+                  :disabled="isInstallDisabled(item)"
                   @click="installFromRegistry(item.id)">
                   <span x-text="installingId === item.id ? '验签安装中...' : (item.update_available ? '升级' : (item.installed_version ? '已最新' : '一键安装'))"></span>
                 </button>
@@ -144,6 +144,9 @@ function pluginPage() {
     regLoading: false, regErr: '', regPlugins: [], query: '', installingId: '',
     init() {
       {{if .RegistryEnabled}}this.loadRegistry();{{end}}
+    },
+    isInstallDisabled(item) {
+      return Boolean(!item.supported || this.installingId === item.id || (Boolean(item.installed_version) && !item.update_available));
     },
     filteredRegistry() {
       const q = (this.query || '').trim().toLowerCase();
