@@ -49,6 +49,7 @@ type Manifest struct {
 	License            string       `yaml:"license,omitempty" json:"license,omitempty"`
 	SourceURL          string       `yaml:"source_url,omitempty" json:"source_url,omitempty"`
 	MinTinyCronVersion string       `yaml:"min_tinycron_version,omitempty" json:"min_tinycron_version,omitempty"`
+	Tags               []string     `yaml:"tags,omitempty" json:"tags,omitempty"`
 	DefaultTimeoutSec  int          `yaml:"default_timeout_sec,omitempty" json:"default_timeout_sec,omitempty"`
 	MaxRecommendedMemMB int         `yaml:"max_recommended_mem_mb,omitempty" json:"max_recommended_mem_mb,omitempty"`
 	Params             []ParamSpec  `yaml:"params,omitempty" json:"params,omitempty"`
@@ -228,4 +229,49 @@ func coerceParamValue(p ParamSpec, val any) (any, error) {
 	default:
 		return val, nil
 	}
+}
+
+// CheckMinTinyCronVersion 校验当前服务端版本是否满足插件声明的最小版本要求。
+func CheckMinTinyCronVersion(current, minRequired string) error {
+	minReq := strings.TrimSpace(minRequired)
+	if minReq == "" {
+		return nil
+	}
+	curVer, err := parseSemverTuple(current)
+	if err != nil {
+		return nil
+	}
+	reqVer, err := parseSemverTuple(minReq)
+	if err != nil {
+		return fmt.Errorf("插件 min_tinycron_version 格式非法: %q", minRequired)
+	}
+	for i := 0; i < 3; i++ {
+		if curVer[i] > reqVer[i] {
+			return nil
+		}
+		if curVer[i] < reqVer[i] {
+			return fmt.Errorf("当前 TinyCron 版本 (%s) 低于插件最低要求 (%s)", current, minRequired)
+		}
+	}
+	return nil
+}
+
+func parseSemverTuple(raw string) ([3]int, error) {
+	var out [3]int
+	s := strings.TrimPrefix(strings.TrimSpace(raw), "v")
+	if idx := strings.IndexAny(s, "-+"); idx >= 0 {
+		s = s[:idx]
+	}
+	parts := strings.Split(s, ".")
+	if len(parts) < 2 || len(parts) > 3 {
+		return out, fmt.Errorf("invalid semver %q", raw)
+	}
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 {
+			return out, fmt.Errorf("invalid semver component %q", p)
+		}
+		out[i] = n
+	}
+	return out, nil
 }

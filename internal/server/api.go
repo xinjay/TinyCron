@@ -388,7 +388,7 @@ func (s *Server) getRegistryHTTPClient() *http.Client {
 	if s.registryClient != nil {
 		return s.registryClient
 	}
-	return &http.Client{Timeout: 60 * time.Second}
+	return registry.NewHTTPClient(60 * time.Second)
 }
 
 func (s *Server) handleListRegistryPlugins(w http.ResponseWriter, r *http.Request) {
@@ -542,12 +542,18 @@ func (s *Server) installPluginFileExpected(pkgPath, filename, expectedID, expect
 	if err := plugin.ValidateHostCompatibility(m); err != nil {
 		return nil, "", err
 	}
+	if err := plugin.CheckMinTinyCronVersion(appVersion, m.MinTinyCronVersion); err != nil {
+		return nil, "", err
+	}
 	if expectedID != "" && m.ID != expectedID {
 		return nil, "", fmt.Errorf("插件包内部 ID (%s) 与仓库索引 (%s) 不一致", m.ID, expectedID)
 	}
 	if expectedVersion != "" && m.Version != expectedVersion {
 		return nil, "", fmt.Errorf("插件包内部版本 (%s) 与仓库索引 (%s) 不一致", m.Version, expectedVersion)
 	}
+
+	s.pluginMu.Lock()
+	defer s.pluginMu.Unlock()
 
 	targetDir := filepath.Join(s.cfg.PluginsDir(), m.ID)
 	backupDir := filepath.Join(s.cfg.PluginsDir(), ".bak-"+m.ID)
@@ -601,6 +607,8 @@ func (s *Server) handleTogglePlugin(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDeletePlugin(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	s.pluginMu.Lock()
+	defer s.pluginMu.Unlock()
 	if err := s.store.DeletePlugin(id); err != nil {
 		if errors.Is(err, storage.ErrPluginInUse) {
 			writeError(w, http.StatusConflict, err.Error())

@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/acme/autocert"
@@ -41,6 +42,7 @@ type Server struct {
 	httpSrv        *http.Server
 	acmeSrv        *http.Server
 	registryClient *http.Client
+	pluginMu       sync.Mutex
 }
 
 // New 创建并初始化 HTTP 服务端。

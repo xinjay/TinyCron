@@ -113,8 +113,27 @@ func ApplyMirror(rawURL, mirrorPrefix string) string {
 	return strings.TrimRight(mirror, "/") + "/" + rawURL
 }
 
+// NewHTTPClient 构建带重定向安全约束（禁止 https->http 协议降级）的仓库请求客户端。
+func NewHTTPClient(timeout time.Duration) *http.Client {
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	return &http.Client{
+		Timeout: timeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("重定向次数过多")
+			}
+			if len(via) > 0 && strings.EqualFold(via[len(via)-1].URL.Scheme, "https") && !strings.EqualFold(req.URL.Scheme, "https") {
+				return errors.New("拒绝不安全的重定向协议降级 (https -> " + req.URL.Scheme + ")")
+			}
+			return nil
+		},
+	}
+}
+
 func defaultHTTPClient() *http.Client {
-	return &http.Client{Timeout: 30 * time.Second}
+	return NewHTTPClient(30 * time.Second)
 }
 
 func fetchLimited(ctx context.Context, client *http.Client, rawURL string, maxBytes int64) ([]byte, error) {
@@ -212,7 +231,10 @@ func SelectArtifact(entry PluginEntry, targetArch string) (string, Artifact, boo
 // DownloadArtifactToTemp 将构件流式下载至临时文件，并严格校对 SHA-256 摘要，避免大包占满内存。
 func DownloadArtifactToTemp(ctx context.Context, client *http.Client, art Artifact, mirrorPrefix, tmpDir string) (tmpPath string, filename string, err error) {
 	if client == nil {
-		client = &http.Client{Timeout: 120 * time.Second}
+		client = NewHTTPClient(120 * time.Second)
+	}
+	if !strings.HasPrefix(art.URL, "https://") && !strings.HasPrefix(art.URL, "http://") {
+		return "", "", fmt.Errorf("无效的构件下载地址协议: %q", art.URL)
 	}
 	if strings.TrimSpace(art.PkgSHA256) == "" || len(strings.TrimSpace(art.PkgSHA256)) != 64 {
 		return "", "", errors.New("仓库索引缺少合法的 pkg_sha256 摘要")

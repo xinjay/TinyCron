@@ -51,6 +51,13 @@ secrets:
 	if _, _, err := m.ValidateTaskInputs(map[string]any{"mode": "fast"}, map[string]any{}); err == nil {
 		t.Fatalf("expected error for missing required secret")
 	}
+
+	if err := CheckMinTinyCronVersion("0.1.0", "0.1.0"); err != nil {
+		t.Fatalf("expected 0.1.0 >= 0.1.0 pass, got %v", err)
+	}
+	if err := CheckMinTinyCronVersion("0.1.0", "0.2.0"); err == nil {
+		t.Fatalf("expected 0.1.0 < 0.2.0 rejected")
+	}
 }
 
 func TestCrossCompilePackAndValidateHelloHTTP(t *testing.T) {

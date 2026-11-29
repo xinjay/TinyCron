@@ -74,12 +74,12 @@ systemctl enable tinycron
 systemctl restart tinycron
 
 echo ""
-echo "TinyCron 服务已启动！请按需完成初始化："
+echo "TinyCron 服务已启动（运行用户: ${RUN_USER}）！请按需完成初始化："
 echo "1. 编辑配置（如需公网自动 HTTPS，请填写 server.domain）："
 echo "   vi ${CFG_FILE} && systemctl restart tinycron"
-echo "2. 首次运行请创建管理员账号："
-echo "   tinycron init-admin -c ${CFG_FILE} --username admin --password '<强密码>'"
+echo "2. 首次运行请使用 ${RUN_USER} 身份创建管理员账号（避免 root 写入数据目录权限冲突）："
+echo "   su -s /bin/sh ${RUN_USER} -c \"tinycron init-admin -c ${CFG_FILE} --username admin --password '<强密码>'\""
 echo "3. 如需本地 tc CLI 远程接入，签发管理员或运维 Token："
-echo "   tinycron token create -c ${CFG_FILE} --name local-cli --scope admin"
+echo "   su -s /bin/sh ${RUN_USER} -c \"tinycron token create -c ${CFG_FILE} --name local-cli --scope admin\""
 echo "4. 查看运行日志："
 echo "   journalctl -u tinycron -f"

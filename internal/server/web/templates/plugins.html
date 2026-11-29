@@ -146,7 +146,7 @@ function pluginPage() {
       {{if .RegistryEnabled}}this.loadRegistry();{{end}}
     },
     isInstallDisabled(item) {
-      return Boolean(!item.supported || this.installingId === item.id || (Boolean(item.installed_version) && !item.update_available));
+      return Boolean(!item.supported || this.installingId !== '' || (Boolean(item.installed_version) && !item.update_available));
     },
     filteredRegistry() {
       const q = (this.query || '').trim().toLowerCase();

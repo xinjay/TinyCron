@@ -112,4 +112,12 @@ func TestSignVerifyAndDownloadFlow(t *testing.T) {
 	if _, _, err := DownloadArtifactToTemp(context.Background(), ts.Client(), tamperedArt, "", t.TempDir()); err == nil {
 		t.Fatalf("expected sha256 mismatch error")
 	}
+
+	// 禁止 https -> http 重定向降级校验
+	c := NewHTTPClient(0)
+	prevReq, _ := http.NewRequest(http.MethodGet, "https://github.com/a", nil)
+	nextReq, _ := http.NewRequest(http.MethodGet, "http://insecure.example.com/a", nil)
+	if err := c.CheckRedirect(nextReq, []*http.Request{prevReq}); err == nil {
+		t.Fatalf("expected CheckRedirect to block https->http downgrade")
+	}
 }

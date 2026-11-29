@@ -71,6 +71,9 @@ func openCore(configPath string) (*config.Config, *storage.Store, []byte, error)
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	if err := checkDataDirOwnership(cfg.Storage.DataDir); err != nil {
+		return nil, nil, nil, err
+	}
 	key, generated, err := crypto.LoadOrCreateMasterKey(cfg.Security.MasterKeyHex, cfg.MasterKeyPath())
 	if err != nil {
 		return nil, nil, nil, err
