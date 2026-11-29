@@ -143,20 +143,27 @@ func cmdTaskUpdate(client *APIClient, args []string, jsonMode bool) int {
 func cmdTaskSetSecret(client *APIClient, args []string, jsonMode bool) int {
 	fs := flag.NewFlagSet("task set-secret", flag.ContinueOnError)
 	fromStdin := fs.Bool("stdin", false, "从标准输入读取 Secret 值（推荐）")
+	clearSecret := fs.Bool("clear", false, "显式清空该 Secret")
 	if err := parseFlagsFlex(fs, args); err != nil {
 		return 2
 	}
-	if fs.NArg() < 2 || !*fromStdin {
-		return failCLI(jsonMode, errors.New("用法: echo \"secret_val\" | tc task set-secret <task_id> <key> --stdin"))
+	if fs.NArg() < 2 || (!*fromStdin && !*clearSecret) {
+		return failCLI(jsonMode, errors.New("用法: echo \"secret_val\" | tc task set-secret <task_id> <key> --stdin （清空请使用 --clear）"))
 	}
 	taskID := fs.Arg(0)
 	secKey := fs.Arg(1)
 
-	valBytes, err := io.ReadAll(io.LimitReader(os.Stdin, 256*1024))
-	if err != nil {
-		return failCLI(jsonMode, err)
+	secVal := ""
+	if !*clearSecret {
+		valBytes, err := io.ReadAll(io.LimitReader(os.Stdin, 256*1024))
+		if err != nil {
+			return failCLI(jsonMode, err)
+		}
+		secVal = strings.TrimRight(string(valBytes), "\r\n")
+		if secVal == "" {
+			return failCLI(jsonMode, errors.New("标准输入 Secret 值为空（为防误删，若确认要清空请改用 --clear 参数）"))
+		}
 	}
-	secVal := strings.TrimRight(string(valBytes), "\r\n")
 
 	// 先读取现有任务参数，确保 PUT 更新时保留全部已有 Config 与其他 Secrets
 	var listRes struct {

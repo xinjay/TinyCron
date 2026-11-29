@@ -181,12 +181,28 @@ function taskPage() {
       if (!sch) return;
       this.form.timeout_sec = sch.default_timeout_sec || 60;
       const cfg = {};
-      (sch.params || []).forEach(p => { if (p.default !== undefined) cfg[p.key] = p.default; });
+      (sch.params || []).forEach(p => {
+        if (p.default !== undefined) {
+          cfg[p.key] = p.default;
+        } else if (p.type === 'bool') {
+          cfg[p.key] = false;
+        }
+      });
       this.form.config = cfg;
       this.form.secrets = {};
     },
     async saveTask() {
+      const normalizedCfg = Object.assign({}, this.form.config || {});
+      const sch = this.currentSchema();
+      if (sch && sch.params) {
+        sch.params.forEach(p => {
+          if (p.type === 'bool') {
+            normalizedCfg[p.key] = Boolean(normalizedCfg[p.key]);
+          }
+        });
+      }
       const payload = Object.assign({}, this.form, {
+        config: normalizedCfg,
         timeout_sec: Number(this.form.timeout_sec) || 60,
         max_retries: Number(this.form.max_retries) || 0,
         retry_delay_sec: Number(this.form.retry_delay_sec) || 10

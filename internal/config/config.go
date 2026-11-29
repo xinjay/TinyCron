@@ -40,10 +40,11 @@ type SchedulerConfig struct {
 }
 
 type SecurityConfig struct {
-	SessionTTLHours   int    `yaml:"session_ttl_hours"`
-	LoginMaxFailures  int    `yaml:"login_max_failures"`
-	LoginLockMinutes  int    `yaml:"login_lock_minutes"`
-	MasterKeyHex      string `yaml:"master_key"`
+	SessionTTLHours  int    `yaml:"session_ttl_hours"`
+	LoginMaxFailures int    `yaml:"login_max_failures"`
+	LoginLockMinutes int    `yaml:"login_lock_minutes"`
+	TrustCFHeader    bool   `yaml:"trust_cf_header"`
+	MasterKeyHex     string `yaml:"master_key"`
 }
 
 // Default 返回针对 512MB VPS 调优后的默认配置。
@@ -95,6 +96,9 @@ func Load(path string) (*Config, error) {
 	}
 	if v := os.Getenv("TINYCRON_MASTER_KEY"); v != "" {
 		cfg.Security.MasterKeyHex = v
+	}
+	if v := os.Getenv("TINYCRON_TRUST_CF_HEADER"); v == "1" || v == "true" || v == "TRUE" {
+		cfg.Security.TrustCFHeader = true
 	}
 
 	if cfg.Scheduler.MaxConcurrent <= 0 {

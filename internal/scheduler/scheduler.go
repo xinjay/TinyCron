@@ -49,15 +49,15 @@ type Engine struct {
 
 	cron *cron.Cron
 
-	mu              sync.Mutex
-	cond            *sync.Cond
-	runningGlobal   int
-	maxConcurrent   int
-	alertMemMB      int
-	activeTaskRuns  map[string]context.CancelFunc // taskID -> cancel
-	activeRunCancels map[string]context.CancelFunc // runID -> cancel
-	taskLockMap     map[string]*sync.Mutex         // 保证 queue 模式下同任务串行
-	cronEntries     map[string]cron.EntryID
+	mu                sync.Mutex
+	cond              *sync.Cond
+	runningGlobal     int
+	maxConcurrent     int
+	alertMemMB        int
+	activeTaskCancels map[string]map[string]context.CancelFunc // taskID -> (runID -> cancel)
+	activeRunCancels  map[string]context.CancelFunc            // runID -> cancel
+	taskLockMap       map[string]*sync.Mutex                   // 保证同任务串行写 TC_DATA_DIR
+	cronEntries       map[string]cron.EntryID
 
 	stopOnce sync.Once
 	rootCtx  context.Context
@@ -76,10 +76,10 @@ func NewEngine(cfg *config.Config, store *storage.Store, masterKey []byte, notif
 		broadcaster:      NewLogBroadcaster(),
 		memChecker:       ReadMemStats,
 		cron:             cron.New(cron.WithParser(cronParser)),
-		maxConcurrent:    cfg.Scheduler.MaxConcurrent,
-		alertMemMB:       cfg.Scheduler.AlertMemThresholdMB,
-		activeTaskRuns:   make(map[string]context.CancelFunc),
-		activeRunCancels: make(map[string]context.CancelFunc),
+		maxConcurrent:     cfg.Scheduler.MaxConcurrent,
+		alertMemMB:        cfg.Scheduler.AlertMemThresholdMB,
+		activeTaskCancels: make(map[string]map[string]context.CancelFunc),
+		activeRunCancels:  make(map[string]context.CancelFunc),
 		taskLockMap:      make(map[string]*sync.Mutex),
 		cronEntries:      make(map[string]cron.EntryID),
 		rootCtx:          ctx,
@@ -241,12 +241,15 @@ func (e *Engine) TriggerTask(taskID, triggerType string, overrideConfig map[stri
 
 	runID := newID("run")
 
+	runCtx, runCancel := context.WithCancel(e.rootCtx)
+
 	e.mu.Lock()
-	prevCancel, isRunning := e.activeTaskRuns[task.ID]
-	if isRunning {
+	existing := e.activeTaskCancels[task.ID]
+	if len(existing) > 0 {
 		switch task.OverlapPolicy {
 		case "skip":
 			e.mu.Unlock()
+			runCancel()
 			now := time.Now().UnixMilli()
 			_ = e.store.CreateTaskRun(&storage.TaskRun{
 				ID:          runID,
@@ -255,20 +258,18 @@ func (e *Engine) TriggerTask(taskID, triggerType string, overrideConfig map[stri
 				TriggerType: triggerType,
 				Status:      "skipped",
 				Attempt:     1,
-				Summary:     "上一轮仍在运行，按 skip 策略跳过",
+				Summary:     "上一轮仍在运行或待重试，按 skip 策略跳过",
 				StartedAt:   now,
 				FinishedAt:  &now,
 			})
 			return runID, nil
 		case "replace":
-			prevCancel()
+			for _, prevCancel := range existing {
+				prevCancel()
+			}
 		}
 	}
-	e.mu.Unlock()
-
-	runCtx, runCancel := context.WithCancel(e.rootCtx)
-	e.mu.Lock()
-	e.activeRunCancels[runID] = runCancel
+	e.registerRunLocked(task.ID, runID, runCancel)
 	e.mu.Unlock()
 
 	if err := e.store.CreateTaskRun(&storage.TaskRun{
@@ -283,7 +284,7 @@ func (e *Engine) TriggerTask(taskID, triggerType string, overrideConfig map[stri
 	}); err != nil {
 		runCancel()
 		e.mu.Lock()
-		delete(e.activeRunCancels, runID)
+		e.unregisterRunLocked(task.ID, runID)
 		e.mu.Unlock()
 		return "", err
 	}
@@ -291,13 +292,31 @@ func (e *Engine) TriggerTask(taskID, triggerType string, overrideConfig map[stri
 	e.wg.Add(1)
 	go func() {
 		defer e.wg.Done()
-		e.executeWithRetry(runCtx, runCancel, task, plug, runID, triggerType, 1, overrideConfig)
+		e.executeWithRetry(runCtx, runCancel, task, plug, runID, triggerType, overrideConfig)
 	}()
 
 	return runID, nil
 }
 
-// CancelRun 取消正在排队或运行中的任务实例。
+func (e *Engine) registerRunLocked(taskID, runID string, cancel context.CancelFunc) {
+	e.activeRunCancels[runID] = cancel
+	if e.activeTaskCancels[taskID] == nil {
+		e.activeTaskCancels[taskID] = make(map[string]context.CancelFunc)
+	}
+	e.activeTaskCancels[taskID][runID] = cancel
+}
+
+func (e *Engine) unregisterRunLocked(taskID, runID string) {
+	delete(e.activeRunCancels, runID)
+	if m, ok := e.activeTaskCancels[taskID]; ok {
+		delete(m, runID)
+		if len(m) == 0 {
+			delete(e.activeTaskCancels, taskID)
+		}
+	}
+}
+
+// CancelRun 取消正在排队、运行或等待重试中的任务实例。
 func (e *Engine) CancelRun(runID string) bool {
 	e.mu.Lock()
 	cancel, ok := e.activeRunCancels[runID]
@@ -309,16 +328,21 @@ func (e *Engine) CancelRun(runID string) bool {
 	return false
 }
 
-// CancelTask 取消指定任务当前关联的运行实例（用于删除任务前清理）。
+// CancelTask 取消指定任务当前关联的所有运行/排队/待重试实例（用于删除任务前清理）。
 func (e *Engine) CancelTask(taskID string) bool {
 	e.mu.Lock()
-	cancel, ok := e.activeTaskRuns[taskID]
-	e.mu.Unlock()
-	if ok {
-		cancel()
-		return true
+	m := e.activeTaskCancels[taskID]
+	cancels := make([]context.CancelFunc, 0, len(m))
+	for _, c := range m {
+		cancels = append(cancels, c)
 	}
-	return false
+	delete(e.taskLockMap, taskID)
+	e.mu.Unlock()
+
+	for _, c := range cancels {
+		c()
+	}
+	return len(cancels) > 0
 }
 
 func (e *Engine) getTaskLock(taskID string) *sync.Mutex {
@@ -365,104 +389,105 @@ func (e *Engine) releaseSlot() {
 	e.mu.Unlock()
 }
 
-func (e *Engine) executeWithRetry(runCtx context.Context, runCancel context.CancelFunc, task *storage.TaskRecord, plug *storage.PluginRecord, runID, triggerType string, attempt int, overrideConfig map[string]any) {
-	// 按任务加锁确保 queue/replace 模式下不会同一任务并发写 TC_DATA_DIR
-	taskMu := e.getTaskLock(task.ID)
-	taskMu.Lock()
+func (e *Engine) executeWithRetry(runCtx context.Context, runCancel context.CancelFunc, task *storage.TaskRecord, plug *storage.PluginRecord, initialRunID, triggerType string, overrideConfig map[string]any) {
+	curRunID := initialRunID
+	curTrigger := triggerType
 
-	if runCtx.Err() != nil {
+	defer func() {
 		runCancel()
 		e.mu.Lock()
-		delete(e.activeRunCancels, runID)
+		e.unregisterRunLocked(task.ID, curRunID)
 		e.mu.Unlock()
+	}()
+
+	for attempt := 1; ; attempt++ {
+		// 按任务加锁确保 queue/replace 模式下不会同一任务并发写 TC_DATA_DIR
+		taskMu := e.getTaskLock(task.ID)
+		taskMu.Lock()
+
+		if runCtx.Err() != nil {
+			taskMu.Unlock()
+			now := time.Now().UnixMilli()
+			_ = e.store.UpdateTaskRunResult(&storage.TaskRun{
+				ID:         curRunID,
+				Status:     "canceled",
+				FinishedAt: &now,
+				ErrorMsg:   "排队阶段被取消",
+			})
+			e.broadcaster.CloseRun(curRunID)
+			return
+		}
+
+		if err := e.acquireSlot(runCtx); err != nil {
+			taskMu.Unlock()
+			now := time.Now().UnixMilli()
+			_ = e.store.UpdateTaskRunResult(&storage.TaskRun{
+				ID:         curRunID,
+				Status:     "canceled",
+				FinishedAt: &now,
+				ErrorMsg:   "排队阶段被取消",
+			})
+			e.broadcaster.CloseRun(curRunID)
+			return
+		}
+
+		status := e.runOnce(runCtx, task, plug, curRunID, curTrigger, overrideConfig)
+		e.releaseSlot()
 		taskMu.Unlock()
-		now := time.Now().UnixMilli()
-		_ = e.store.UpdateTaskRunResult(&storage.TaskRun{
-			ID:         runID,
-			Status:     "canceled",
-			FinishedAt: &now,
-			ErrorMsg:   "排队阶段被取消",
-		})
-		e.broadcaster.CloseRun(runID)
-		return
-	}
+		e.broadcaster.CloseRun(curRunID)
 
-	e.mu.Lock()
-	e.activeTaskRuns[task.ID] = runCancel
-	e.mu.Unlock()
+		canRetry := (status == "failed" || status == "timeout") && attempt <= task.MaxRetries && runCtx.Err() == nil
+		if !canRetry {
+			if (status == "failed" || status == "timeout") && e.notifier != nil {
+				evType := "task_failed"
+				if status == "timeout" {
+					evType = "task_timeout"
+				}
+				e.notifier.Enqueue(notify.Event{
+					Type:     evType,
+					TaskID:   task.ID,
+					TaskName: task.Name,
+					RunID:    curRunID,
+					Title:    fmt.Sprintf("任务执行%s: %s", map[string]string{"failed": "失败", "timeout": "超时"}[status], task.Name),
+					Message:  fmt.Sprintf("TaskID=%s RunID=%s 状态=%s", task.ID, curRunID, status),
+				})
+			}
+			return
+		}
 
-	cleanup := func() {
-		runCancel()
-		e.mu.Lock()
-		delete(e.activeRunCancels, runID)
-		delete(e.activeTaskRuns, task.ID)
-		e.mu.Unlock()
-		taskMu.Unlock()
-	}
-
-	if err := e.acquireSlot(runCtx); err != nil {
-		cleanup()
-		now := time.Now().UnixMilli()
-		_ = e.store.UpdateTaskRunResult(&storage.TaskRun{
-			ID:         runID,
-			Status:     "canceled",
-			FinishedAt: &now,
-			ErrorMsg:   "排队阶段被取消",
-		})
-		e.broadcaster.CloseRun(runID)
-		return
-	}
-
-	status := e.runOnce(runCtx, task, plug, runID, triggerType, overrideConfig)
-	e.releaseSlot()
-	cleanup()
-	e.broadcaster.CloseRun(runID)
-
-	if (status == "failed" || status == "timeout") && attempt <= task.MaxRetries && e.rootCtx.Err() == nil {
 		delay := time.Duration(task.RetryDelaySec) * time.Second
 		if delay <= 0 {
 			delay = 5 * time.Second
 		}
+		timer := time.NewTimer(delay)
 		select {
-		case <-time.After(delay):
-			nextRunID := newID("run")
-			nextCtx, nextCancel := context.WithCancel(e.rootCtx)
-			e.mu.Lock()
-			e.activeRunCancels[nextRunID] = nextCancel
-			e.mu.Unlock()
-			_ = e.store.CreateTaskRun(&storage.TaskRun{
-				ID:          nextRunID,
-				TaskID:      task.ID,
-				PluginID:    task.PluginID,
-				TriggerType: "retry",
-				Status:      "queued",
-				Attempt:     attempt + 1,
-				LogPath:     e.store.RunLogPath(task.ID, nextRunID),
-				StartedAt:   time.Now().UnixMilli(),
-			})
-			e.wg.Add(1)
-			go func() {
-				defer e.wg.Done()
-				e.executeWithRetry(nextCtx, nextCancel, task, plug, nextRunID, "retry", attempt+1, overrideConfig)
-			}()
-		case <-e.rootCtx.Done():
+		case <-timer.C:
+		case <-runCtx.Done():
+			timer.Stop()
+			return
 		}
-		return
-	}
 
-	if (status == "failed" || status == "timeout") && e.notifier != nil {
-		evType := "task_failed"
-		if status == "timeout" {
-			evType = "task_timeout"
+		nextRunID := newID("run")
+		e.mu.Lock()
+		e.unregisterRunLocked(task.ID, curRunID)
+		e.registerRunLocked(task.ID, nextRunID, runCancel)
+		e.mu.Unlock()
+
+		curRunID = nextRunID
+		curTrigger = "retry"
+
+		if err := e.store.CreateTaskRun(&storage.TaskRun{
+			ID:          curRunID,
+			TaskID:      task.ID,
+			PluginID:    task.PluginID,
+			TriggerType: "retry",
+			Status:      "queued",
+			Attempt:     attempt + 1,
+			LogPath:     e.store.RunLogPath(task.ID, curRunID),
+			StartedAt:   time.Now().UnixMilli(),
+		}); err != nil {
+			return
 		}
-		e.notifier.Enqueue(notify.Event{
-			Type:     evType,
-			TaskID:   task.ID,
-			TaskName: task.Name,
-			RunID:    runID,
-			Title:    fmt.Sprintf("任务执行%s: %s", map[string]string{"failed": "失败", "timeout": "超时"}[status], task.Name),
-			Message:  fmt.Sprintf("TaskID=%s RunID=%s 状态=%s", task.ID, runID, status),
-		})
 	}
 }
 

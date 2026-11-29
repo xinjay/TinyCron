@@ -25,3 +25,5 @@ security:
   session_ttl_hours: 168
   login_max_failures: 5
   login_lock_minutes: 10
+  # 若启用 Cloudflare 代理且已用 cf-iptables.sh 锁死 443 仅限 CF 回源，可设为 true 以识别真实访客 IP
+  trust_cf_header: false

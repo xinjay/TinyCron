@@ -144,6 +144,25 @@ func TestTCRemoteEndToEndWithServer(t *testing.T) {
 		t.Fatalf("expected encrypted secret stored, got err=%v plain=%s", decErr, plainSec)
 	}
 
+	// 验证空输入被拦截防误删，--clear 可显式清空
+	rEmpty, wEmpty, _ := os.Pipe()
+	_, _ = wEmpty.WriteString("\n")
+	_ = wEmpty.Close()
+	os.Stdin = rEmpty
+	emptyCode := run([]string{"task", "set-secret", tasks[0].ID, "auth_header", "--stdin", "--json"})
+	os.Stdin = oldStdin
+	_ = rEmpty.Close()
+	if emptyCode == 0 {
+		t.Fatalf("expected empty stdin secret to be rejected")
+	}
+	if clrCode := run([]string{"task", "set-secret", tasks[0].ID, "auth_header", "--clear", "--json"}); clrCode != 0 {
+		t.Fatalf("expected --clear to succeed, got %d", clrCode)
+	}
+	clearedTask, _ := st.GetTask(tasks[0].ID)
+	if clearedTask.SecretsEnc != "" {
+		t.Fatalf("expected secret cleared, got %q", clearedTask.SecretsEnc)
+	}
+
 	// 4. 查询 status 与 runs list
 	if code := run([]string{"status", "--json"}); code != 0 {
 		t.Fatalf("status failed: %d", code)

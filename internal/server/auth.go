@@ -104,7 +104,14 @@ func (l *LoginLimiter) Clear(ip string) {
 	l.mu.Unlock()
 }
 
-func clientIP(r *http.Request) string {
+func (s *Server) clientIP(r *http.Request) string {
+	if s.cfg.Security.TrustCFHeader {
+		if cfIP := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); cfIP != "" {
+			if parsed := net.ParseIP(cfIP); parsed != nil {
+				return parsed.String()
+			}
+		}
+	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err == nil && host != "" {
 		return host

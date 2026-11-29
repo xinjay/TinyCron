@@ -257,3 +257,33 @@ func TestScopedTokensPluginUploadTasksAndWebhook(t *testing.T) {
 		t.Fatalf("expected dereferenced exit code (0) in /runs HTML")
 	}
 }
+
+func TestTrustCFHeaderLoginLimiter(t *testing.T) {
+	srv, ts, _ := setupTestServer(t)
+	srv.cfg.Security.TrustCFHeader = true
+
+	sendLogin := func(cfIP, pass string) int {
+		req, _ := http.NewRequest("POST", ts.URL+"/api/v1/auth/login", strings.NewReader(`{"username":"admin","password":"`+pass+`"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("CF-Connecting-IP", cfIP)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+
+	for i := 0; i < 3; i++ {
+		if code := sendLogin("198.51.100.10", "wrong"); code != http.StatusUnauthorized {
+			t.Fatalf("expected 401, got %d", code)
+		}
+	}
+	if code := sendLogin("198.51.100.10", "admin123456"); code != http.StatusTooManyRequests {
+		t.Fatalf("expected attacker CF IP locked (429), got %d", code)
+	}
+	// 另一真实用户虽经过同一本地连接代理，但 CF-Connecting-IP 不同，应正常放行
+	if code := sendLogin("203.0.113.20", "admin123456"); code != http.StatusOK {
+		t.Fatalf("expected legitimate user CF IP allowed (200), got %d", code)
+	}
+}

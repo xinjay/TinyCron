@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # 仅针对 TCP 443 端口启用 Cloudflare 回源 IP 白名单，保持 INPUT 默认 ACCEPT，
-# 绝对不影响 SSH (29896) 等其他端口。
+# 绝对不影响 SSH 等其他端口。
 # 用法:
 #   sudo bash cf-iptables.sh            # 拉取最新 Cloudflare IP 并开启/刷新白名单
 #   sudo bash cf-iptables.sh --disable  # 一键移除 443 白名单限制

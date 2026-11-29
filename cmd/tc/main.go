@@ -73,7 +73,7 @@ func printHelp() {
   plugin push <pkg.tar.gz>                      上传插件包到远程调度器热部署
   plugin list | delete <id>                     列出或删除已安装插件
   task list | create | update | delete          任务增删改查
-  task set-secret <task_id> <key> --stdin       通过标准输入安全注入加密 Secret
+  task set-secret <task_id> <key> --stdin|--clear  安全注入或清空加密 Secret
   task run <id> | toggle <id> | webhook-rotate <id>  手动运行、启停与 Webhook 轮换
   runs list [--task <id>] [--status <st>]       查询运行流水记录
   runs cancel <run_id>                          取消排队或强杀运行中任务

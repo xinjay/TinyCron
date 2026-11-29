@@ -27,7 +27,7 @@ func genID(prefix string) string {
 }
 
 func (s *Server) handleAPILogin(w http.ResponseWriter, r *http.Request) {
-	ip := clientIP(r)
+	ip := s.clientIP(r)
 	if locked, rem := s.limiter.IsLocked(ip); locked {
 		writeError(w, http.StatusTooManyRequests, fmt.Sprintf("登录失败次数过多，请 %d 秒后重试", int(rem.Seconds())+1))
 		return
@@ -318,42 +318,79 @@ func (s *Server) handleListPlugins(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleUploadPlugin(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, plugin.MaxPackageFileBytes+2*1024*1024)
-	if err := r.ParseMultipartForm(4 * 1024 * 1024); err != nil {
+	mr, err := r.MultipartReader()
+	if err != nil {
 		writeError(w, http.StatusBadRequest, "解析上传表单失败: "+err.Error())
 		return
 	}
-	f, hdr, err := r.FormFile("file")
-	if err != nil {
+
+	var tmpPath, filename string
+	for {
+		part, err := mr.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			if tmpPath != "" {
+				_ = os.Remove(tmpPath)
+			}
+			writeError(w, http.StatusBadRequest, "读取上传流失败: "+err.Error())
+			return
+		}
+		if part.FormName() != "file" {
+			_ = part.Close()
+			continue
+		}
+
+		filename = part.FileName()
+		tmpFile, err := os.CreateTemp(s.cfg.PluginsDir(), ".upload-*")
+		if err != nil {
+			_ = part.Close()
+			writeError(w, http.StatusInternalServerError, "创建上传临时文件失败")
+			return
+		}
+		tmpPath = tmpFile.Name()
+		n, copyErr := io.Copy(tmpFile, io.LimitReader(part, plugin.MaxPackageFileBytes+1))
+		_ = part.Close()
+		_ = tmpFile.Close()
+		if copyErr != nil {
+			_ = os.Remove(tmpPath)
+			writeError(w, http.StatusBadRequest, "写入上传文件失败: "+copyErr.Error())
+			return
+		}
+		if n > plugin.MaxPackageFileBytes {
+			_ = os.Remove(tmpPath)
+			writeError(w, http.StatusBadRequest, "插件包体积超出限制")
+			return
+		}
+		break
+	}
+	if tmpPath == "" {
 		writeError(w, http.StatusBadRequest, "缺少 file 上传字段")
 		return
 	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, plugin.MaxPackageFileBytes+1))
-	if err != nil || int64(len(data)) > plugin.MaxPackageFileBytes {
-		writeError(w, http.StatusBadRequest, "插件包体积超出限制")
-		return
-	}
+	defer os.Remove(tmpPath)
 
-	m, sha, err := s.installPluginBytes(data, hdr.Filename)
+	m, sha, err := s.installPluginFile(tmpPath, filename)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":      true,
-		"plugin":  m,
-		"sha256":  sha,
+		"ok":     true,
+		"plugin": m,
+		"sha256": sha,
 	})
 }
 
-func (s *Server) installPluginBytes(pkgBytes []byte, filename string) (*plugin.Manifest, string, error) {
+func (s *Server) installPluginFile(pkgPath, filename string) (*plugin.Manifest, string, error) {
 	stageDir, err := os.MkdirTemp(s.cfg.PluginsDir(), ".stage-*")
 	if err != nil {
 		return nil, "", err
 	}
 	defer os.RemoveAll(stageDir)
 
-	m, sha, err := plugin.ExtractAndValidate(pkgBytes, filename, stageDir)
+	m, sha, err := plugin.ExtractAndValidateFile(pkgPath, filename, stageDir)
 	if err != nil {
 		return nil, "", err
 	}

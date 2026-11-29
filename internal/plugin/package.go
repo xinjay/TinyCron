@@ -3,7 +3,6 @@ package plugin
 import (
 	"archive/tar"
 	"archive/zip"
-	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
 	"debug/elf"
@@ -146,19 +145,44 @@ func PackTarGz(srcDir, outPath string) error {
 	return nil
 }
 
-// ExtractAndValidate 从 .tar.gz 或 .zip 插件包解压到目标临时目录并完成安全与入口校验。
+// ExtractAndValidate 从字节切片校验并解压插件包（兼容旧接口与测试）。
 func ExtractAndValidate(pkgBytes []byte, filename, destDir string) (*Manifest, string, error) {
+	tmpFile, err := os.CreateTemp("", "tc-pkg-*")
+	if err != nil {
+		return nil, "", err
+	}
+	tmpPath := tmpFile.Name()
+	defer os.Remove(tmpPath)
+
+	if _, err := tmpFile.Write(pkgBytes); err != nil {
+		_ = tmpFile.Close()
+		return nil, "", err
+	}
+	if err := tmpFile.Close(); err != nil {
+		return nil, "", err
+	}
+	return ExtractAndValidateFile(tmpPath, filename, destDir)
+}
+
+// ExtractAndValidateFile 直接基于磁盘文件流式解压并校验插件包，避免大文件占满 512MB 内存。
+func ExtractAndValidateFile(pkgPath, filename, destDir string) (*Manifest, string, error) {
 	if err := os.MkdirAll(destDir, 0o750); err != nil {
 		return nil, "", err
 	}
 	lower := strings.ToLower(filename)
 	switch {
 	case strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz"):
-		if err := extractTarGz(bytes.NewReader(pkgBytes), destDir); err != nil {
+		f, err := os.Open(pkgPath)
+		if err != nil {
 			return nil, "", err
 		}
+		extractErr := extractTarGz(f, destDir)
+		_ = f.Close()
+		if extractErr != nil {
+			return nil, "", extractErr
+		}
 	case strings.HasSuffix(lower, ".zip"):
-		if err := extractZip(pkgBytes, destDir); err != nil {
+		if err := extractZipFile(pkgPath, destDir); err != nil {
 			return nil, "", err
 		}
 	default:
@@ -246,11 +270,13 @@ func extractTarGz(r io.Reader, destDir string) error {
 	return nil
 }
 
-func extractZip(data []byte, destDir string) error {
-	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+func extractZipFile(zipPath, destDir string) error {
+	zr, err := zip.OpenReader(zipPath)
 	if err != nil {
 		return fmt.Errorf("读取 zip 失败: %w", err)
 	}
+	defer zr.Close()
+
 	var totalBytes int64
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() {

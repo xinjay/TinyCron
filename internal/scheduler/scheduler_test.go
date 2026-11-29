@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -154,5 +155,93 @@ func TestFilteredHostEnvStripsTinyCronSecrets(t *testing.T) {
 	}
 	if !strings.Contains(joined, "SAFE_VAR=ok") {
 		t.Fatalf("expected non-sensitive env preserved")
+	}
+}
+
+func TestSchedulerConcurrentSkipAndRetryCancel(t *testing.T) {
+	eng, st, cfg := setupTestEngine(t, 256)
+	buildExamplePluginForHost(t, cfg)
+
+	if err := st.UpsertPlugin(&storage.PluginRecord{
+		ID: "hello-http", Name: "HTTP", Version: "1.0.0", RuntimeType: "binary",
+		Entrypoint: "hello-http", ManifestJSON: "{}", BinSHA256: "x", Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 测试高并发 TriggerTask 下 overlap=skip 不会漏判
+	if err := st.CreateTask(&storage.TaskRecord{
+		ID: "tsk_conc_skip", PluginID: "hello-http", Name: "并发skip测试",
+		OverlapPolicy: "skip", TimeoutSec: 10, ConfigJSON: `{}`, Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	const n = 5
+	var wg sync.WaitGroup
+	wg.Add(n)
+	for i := 0; i < n; i++ {
+		go func() {
+			defer wg.Done()
+			_, _ = eng.TriggerTask("tsk_conc_skip", "manual", nil)
+		}()
+	}
+	wg.Wait()
+
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		runs, _ := st.ListTaskRuns("tsk_conc_skip", "", 20, 0)
+		doneCnt := 0
+		for _, r := range runs {
+			if r.Status != "queued" && r.Status != "running" {
+				doneCnt++
+			}
+		}
+		if len(runs) == n && doneCnt == n {
+			skipped := 0
+			for _, r := range runs {
+				if r.Status == "skipped" {
+					skipped++
+				}
+			}
+			if skipped != n-1 {
+				t.Fatalf("expected %d skipped runs under concurrent trigger, got %d (runs=%+v)", n-1, skipped, runs)
+			}
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	// 2. 测试失败进入重试冷却期后，CancelTask 能立即取消待重试流程
+	if err := st.CreateTask(&storage.TaskRecord{
+		ID: "tsk_retry_cancel", PluginID: "hello-http", Name: "重试取消测试",
+		OverlapPolicy: "skip", TimeoutSec: 10, MaxRetries: 2, RetryDelaySec: 5, ConfigJSON: `{}`, Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.TriggerTask("tsk_retry_cancel", "manual", nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// 等待首次失败并进入 5s 冷却期
+	enteredCooldown := false
+	for i := 0; i < 100; i++ {
+		runs, _ := st.ListTaskRuns("tsk_retry_cancel", "", 10, 0)
+		if len(runs) == 1 && runs[0].Status == "failed" {
+			enteredCooldown = true
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !enteredCooldown {
+		t.Fatalf("first attempt did not finish as failed in time")
+	}
+	if !eng.CancelTask("tsk_retry_cancel") {
+		t.Fatalf("expected CancelTask to return true during retry cooldown")
+	}
+	time.Sleep(250 * time.Millisecond)
+	runsAfter, _ := st.ListTaskRuns("tsk_retry_cancel", "", 10, 0)
+	if len(runsAfter) != 1 {
+		t.Fatalf("expected retry canceled cleanly with only 1 run, got %d", len(runsAfter))
 	}
 }
