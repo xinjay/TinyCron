@@ -27,3 +27,12 @@ security:
   login_lock_minutes: 10
   # 若启用 Cloudflare 代理且已用 cf-iptables.sh 锁死 443 仅限 CF 回源，可设为 true 以识别真实访客 IP
   trust_cf_header: false
+
+registry:
+  # 启用官方策展插件仓库（方案 A + 3A 零特权 + Ed25519 强制验签）
+  enabled: true
+  index_url: "https://github.com/xinjay/tinycron-plugins/releases/latest/download/index.json"
+  # 留空则使用程序内置的官方 Ed25519 公钥；仅切换私有仓库时需替换
+  public_key: ""
+  # 可选：国内 VPS 如直连 GitHub 较慢，可填反代前缀（例如 https://ghfast.top/），验签仍由内置公钥保障
+  mirror_prefix: ""

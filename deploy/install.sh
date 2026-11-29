@@ -13,15 +13,26 @@ if [[ ! -f "$BIN_SRC" ]]; then
   exit 1
 fi
 
-echo "==> 创建工作目录 ${APP_DIR}"
+RUN_USER="tinycron"
+RUN_GROUP="tinycron"
+
+if ! id -u "$RUN_USER" >/dev/null 2>&1; then
+  echo "==> 创建低权限运行用户 ${RUN_USER}"
+  useradd --system --no-create-home --shell /sbin/nologin "$RUN_USER"
+fi
+
+echo "==> 创建并加固工作目录 ${APP_DIR}（低权限隔离）"
 mkdir -p "${APP_DIR}/data"
-chmod 750 "${APP_DIR}" "${APP_DIR}/data"
+chown root:"${RUN_GROUP}" "${APP_DIR}"
+chmod 750 "${APP_DIR}"
+chown -R "${RUN_USER}:${RUN_GROUP}" "${APP_DIR}/data"
+chmod 750 "${APP_DIR}/data"
 
 echo "==> 原子安装二进制到 ${INSTALL_BIN}"
 TMP_BIN="${INSTALL_BIN}.new.$$"
 install -m 0755 "$BIN_SRC" "$TMP_BIN"
 
-# 授予绑定 80/443 低端口能力（兼容 CentOS 7）
+# 授予绑定 80/443 低端口能力（低权限用户 tinycron 运行必需，子进程不继承此能力）
 if command -v setcap >/dev/null 2>&1; then
   setcap 'cap_net_bind_service=+ep' "$TMP_BIN" || true
 fi
@@ -30,7 +41,7 @@ mv -f "$TMP_BIN" "$INSTALL_BIN"
 if [[ ! -f "$CFG_FILE" ]]; then
   echo "==> 初始化默认配置文件 ${CFG_FILE}"
   if [[ -f "./config.example.yaml" ]]; then
-    install -m 0600 ./config.example.yaml "$CFG_FILE"
+    install -m 0640 -o root -g "${RUN_GROUP}" ./config.example.yaml "$CFG_FILE"
   else
     cat > "$CFG_FILE" <<'EOF'
 server:
@@ -42,9 +53,18 @@ scheduler:
   max_concurrent: 2
   alert_mem_threshold_mb: 64
 EOF
-    chmod 0600 "$CFG_FILE"
   fi
 fi
+chown root:"${RUN_GROUP}" "$CFG_FILE"
+chmod 0640 "$CFG_FILE"
+
+# 若使用自定义 HTTPS 证书（如 Cloudflare Origin CA），确保 tinycron 组只读权限
+for f in "${APP_DIR}"/*.pem "${APP_DIR}"/*.key "${APP_DIR}"/*.crt; do
+  if [[ -f "$f" ]]; then
+    chown root:"${RUN_GROUP}" "$f"
+    chmod 0640 "$f"
+  fi
+done
 
 echo "==> 安装 systemd 服务 (CentOS 7 兼容)"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

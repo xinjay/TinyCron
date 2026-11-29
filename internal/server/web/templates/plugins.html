@@ -10,9 +10,91 @@
       </button>
     </form>
     <div class="muted" style="font-size:12px;margin-top:8px;">
-      提示：binary 类型插件须通过 <code>tc plugin pack</code> 交叉编译为纯静态 linux/amd64 ELF 后上传。
+      提示：当前宿主机架构 <code>{{.HostArch}}</code>；binary 类型插件须通过 <code>tc plugin pack</code> 交叉编译为纯静态 ELF 后上传。
     </div>
   </div>
+
+  {{if .RegistryEnabled}}
+  <div class="card">
+    <div class="flex-between mobile-stack" style="margin-bottom:12px;">
+      <div>
+        <div class="card-title" style="margin-bottom:2px;">官方策展插件仓库（3A 零特权 · Ed25519 验签）</div>
+        <div class="muted" style="font-size:12px;">所有插件均经源码审计与 CI 统一构建签名，下载后自动校验 SHA-256 与宿主机架构。</div>
+      </div>
+      <div class="flex-gap mobile-stack">
+        <input type="text" x-model="query" placeholder="搜索插件名称、ID 或标签..." style="max-width:220px;">
+        <button type="button" class="btn btn-sm" @click="loadRegistry()" :disabled="regLoading">
+          <span x-text="regLoading ? '拉取验签中...' : '刷新仓库'"></span>
+        </button>
+      </div>
+    </div>
+    <template x-if="regErr"><div class="alert alert-err" x-text="regErr"></div></template>
+    <template x-if="regLoading && regPlugins.length === 0">
+      <div class="muted" style="font-size:13px;">正在从官方插件仓库拉取并校验 Ed25519 签名索引...</div>
+    </template>
+    <div class="table-wrap" x-show="regPlugins.length > 0">
+      <table>
+        <thead>
+          <tr>
+            <th>插件</th>
+            <th>版本 / 源码</th>
+            <th>特性</th>
+            <th>状态</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <template x-for="item in filteredRegistry()" :key="item.id">
+            <tr>
+              <td class="wrap-col">
+                <strong x-text="item.name"></strong> <code x-text="item.id"></code>
+                <div class="muted" style="font-size:12px;" x-text="item.description"></div>
+              </td>
+              <td class="wrap-col">
+                <span class="badge badge-ok" x-text="'v' + item.version"></span>
+                <template x-if="item.author">
+                  <span class="muted" style="font-size:12px;" x-text="' · ' + item.author"></span>
+                </template>
+                <template x-if="item.source_url">
+                  <div style="margin-top:4px;font-size:12px;">
+                    <a :href="item.source_url" target="_blank" rel="noopener noreferrer">查看源码</a>
+                  </div>
+                </template>
+              </td>
+              <td>
+                <span class="badge badge-ok">零特权</span>
+                <span class="muted" style="font-size:12px;" x-text="item.runtime"></span>
+              </td>
+              <td>
+                <template x-if="item.installed_version && !item.update_available">
+                  <span class="badge badge-ok" x-text="'已安装 v' + item.installed_version"></span>
+                </template>
+                <template x-if="item.update_available">
+                  <span class="badge badge-warn" x-text="'已装 v' + item.installed_version + ' → v' + item.version"></span>
+                </template>
+                <template x-if="!item.installed_version && item.supported">
+                  <span class="muted">未安装</span>
+                </template>
+                <template x-if="!item.supported">
+                  <span class="badge badge-skip" x-text="'无 ' + item.host_arch + ' 包'"></span>
+                </template>
+              </td>
+              <td>
+                <button
+                  type="button"
+                  class="btn btn-sm btn-primary"
+                  :disabled="!item.supported || installingId === item.id || (item.installed_version && !item.update_available)"
+                  @click="installFromRegistry(item.id)">
+                  <span x-text="installingId === item.id ? '验签安装中...' : (item.update_available ? '升级' : (item.installed_version ? '已最新' : '一键安装'))"></span>
+                </button>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {{end}}
 
   <div class="card">
     <div class="card-title">已安装插件列表</div>
@@ -59,6 +141,44 @@
 function pluginPage() {
   return {
     uploading: false, msg: '', ok: true,
+    regLoading: false, regErr: '', regPlugins: [], query: '', installingId: '',
+    init() {
+      {{if .RegistryEnabled}}this.loadRegistry();{{end}}
+    },
+    filteredRegistry() {
+      const q = (this.query || '').trim().toLowerCase();
+      if (!q) return this.regPlugins;
+      return this.regPlugins.filter(p =>
+        (p.id || '').toLowerCase().includes(q) ||
+        (p.name || '').toLowerCase().includes(q) ||
+        (p.description || '').toLowerCase().includes(q) ||
+        (p.tags || []).some(t => t.toLowerCase().includes(q))
+      );
+    },
+    async loadRegistry() {
+      this.regLoading = true; this.regErr = '';
+      try {
+        const res = await fetch('/api/v1/registry/plugins');
+        const data = await res.json();
+        if (!res.ok) { this.regErr = data.error || '拉取官方仓库失败'; return; }
+        this.regPlugins = data.plugins || [];
+      } catch (e) { this.regErr = '拉取官方仓库失败（网络超时或无法访问索引地址，可在 config.yaml 配置 mirror_prefix）'; }
+      finally { this.regLoading = false; }
+    },
+    async installFromRegistry(id) {
+      this.installingId = id; this.regErr = ''; this.msg = '';
+      try {
+        const res = await fetch('/api/v1/registry/install', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({id})
+        });
+        const data = await res.json();
+        if (!res.ok) { this.regErr = data.error || '安装失败'; return; }
+        location.reload();
+      } catch (e) { this.regErr = '安装请求异常'; }
+      finally { this.installingId = ''; }
+    },
     async upload() {
       const f = this.$refs.file.files[0];
       if (!f) return;

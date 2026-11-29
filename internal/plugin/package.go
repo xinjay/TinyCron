@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -20,8 +21,13 @@ const (
 	MaxPackageFileBytes = 50 * 1024 * 1024
 )
 
-// ValidateEntrypoint 检查插件入口文件是否符合 CentOS 7 (x86_64) 运行要求。
+// ValidateEntrypoint 检查默认 linux/amd64 插件入口文件是否符合静态运行要求。
 func ValidateEntrypoint(path string, runtimeType string) (sha256Hex string, err error) {
+	return ValidateEntrypointForArch(path, runtimeType, "linux/amd64")
+}
+
+// ValidateEntrypointForArch 按指定目标架构校验插件入口文件（支持 linux/amd64 与 linux/arm64 纯静态 ELF）。
+func ValidateEntrypointForArch(path, runtimeType, targetArch string) (sha256Hex string, err error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", fmt.Errorf("打开入口文件失败: %w", err)
@@ -47,25 +53,61 @@ func ValidateEntrypoint(path string, runtimeType string) (sha256Hex string, err 
 		return sha256Hex, nil
 	}
 
-	// binary 类型：使用 debug/elf 验证必须是 64 位 x86-64 静态可执行文件
+	if targetArch == "" {
+		targetArch = "linux/amd64"
+	}
+
+	// binary 类型：使用 debug/elf 验证必须是匹配目标架构的 64 位纯静态可执行文件
 	ef, err := elf.Open(path)
 	if err != nil {
-		return "", fmt.Errorf("入口文件不是合法的 Linux ELF 二进制（请确认已使用 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 编译）: %w", err)
+		return "", fmt.Errorf("入口文件不是合法的 Linux ELF 二进制（请确认已使用 GOOS=linux CGO_ENABLED=0 编译）: %w", err)
 	}
 	defer ef.Close()
 
-	if ef.Class != elf.ELFCLASS64 || ef.Machine != elf.EM_X86_64 {
-		return "", fmt.Errorf("目标架构不匹配: 仅支持 linux/amd64 (ELF64 x86-64)，当前为 %s/%s", ef.Class, ef.Machine)
+	if ef.Class != elf.ELFCLASS64 {
+		return "", fmt.Errorf("目标架构不匹配: 仅支持 64 位 ELF，当前为 %s", ef.Class)
+	}
+	switch targetArch {
+	case "linux/amd64":
+		if ef.Machine != elf.EM_X86_64 {
+			return "", fmt.Errorf("目标架构不匹配: manifest 声明为 linux/amd64，但实际 ELF 架构为 %s", ef.Machine)
+		}
+	case "linux/arm64":
+		if ef.Machine != elf.EM_AARCH64 {
+			return "", fmt.Errorf("目标架构不匹配: manifest 声明为 linux/arm64，但实际 ELF 架构为 %s", ef.Machine)
+		}
+	default:
+		return "", fmt.Errorf("不支持的目标架构 %q（仅支持 linux/amd64 或 linux/arm64）", targetArch)
 	}
 	if ef.Type != elf.ET_EXEC && ef.Type != elf.ET_DYN {
 		return "", fmt.Errorf("入口文件不是可执行 ELF 类型: %s", ef.Type)
 	}
 	for _, prog := range ef.Progs {
 		if prog.Type == elf.PT_INTERP {
-			return "", errors.New("检测到动态链接器依赖 (PT_INTERP)，为兼容 CentOS 7 必须使用 CGO_ENABLED=0 纯静态编译")
+			return "", errors.New("检测到动态链接器依赖 (PT_INTERP)，为兼容老版本 Linux 内核与发行版必须使用 CGO_ENABLED=0 纯静态编译")
 		}
 	}
 	return sha256Hex, nil
+}
+
+// HostTargetArch 返回当前服务端匹配的插件架构标识（非 Linux 开发机默认返回 linux/amd64）。
+func HostTargetArch() string {
+	if runtime.GOOS == "linux" {
+		return "linux/" + runtime.GOARCH
+	}
+	return "linux/amd64"
+}
+
+// ValidateHostCompatibility 校验插件声明架构是否可在当前 Linux 宿主机运行。
+func ValidateHostCompatibility(m *Manifest) error {
+	if m.Runtime != "binary" || runtime.GOOS != "linux" {
+		return nil
+	}
+	want := "linux/" + runtime.GOARCH
+	if m.Arch != want {
+		return fmt.Errorf("插件架构不兼容: 当前宿主机为 %s，但插件包声明为 %s", want, m.Arch)
+	}
+	return nil
 }
 
 // PackTarGz 将插件目录（含 manifest.yaml 与可执行入口）打包为标准 .tar.gz。
@@ -81,7 +123,7 @@ func PackTarGz(srcDir, outPath string) error {
 	}
 
 	entryPath := filepath.Join(srcDir, filepath.FromSlash(m.Entrypoint))
-	if _, err := ValidateEntrypoint(entryPath, m.Runtime); err != nil {
+	if _, err := ValidateEntrypointForArch(entryPath, m.Runtime, m.Arch); err != nil {
 		return err
 	}
 
@@ -202,7 +244,7 @@ func ExtractAndValidateFile(pkgPath, filename, destDir string) (*Manifest, strin
 	if err := os.Chmod(entryPath, 0o750); err != nil {
 		return nil, "", fmt.Errorf("入口文件不存在或无法设置执行权限: %w", err)
 	}
-	shaHex, err := ValidateEntrypoint(entryPath, m.Runtime)
+	shaHex, err := ValidateEntrypointForArch(entryPath, m.Runtime, m.Arch)
 	if err != nil {
 		return nil, "", err
 	}

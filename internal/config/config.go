@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/xinjay/TinyCron/internal/registry"
 )
 
 // Config 定义 TinyCron 服务端的全部运行配置。
@@ -14,6 +16,7 @@ type Config struct {
 	Storage   StorageConfig   `yaml:"storage"`
 	Scheduler SchedulerConfig `yaml:"scheduler"`
 	Security  SecurityConfig  `yaml:"security"`
+	Registry  RegistryConfig  `yaml:"registry"`
 }
 
 type ServerConfig struct {
@@ -47,6 +50,14 @@ type SecurityConfig struct {
 	MasterKeyHex     string `yaml:"master_key"`
 }
 
+// RegistryConfig 配置官方/自定义插件仓库索引与签名校验参数。
+type RegistryConfig struct {
+	Enabled      bool   `yaml:"enabled"`
+	IndexURL     string `yaml:"index_url"`
+	PublicKeyHex string `yaml:"public_key"`
+	MirrorPrefix string `yaml:"mirror_prefix"`
+}
+
 // Default 返回针对 512MB VPS 调优后的默认配置。
 func Default() *Config {
 	return &Config{
@@ -68,6 +79,11 @@ func Default() *Config {
 			SessionTTLHours:  168, // 7 天
 			LoginMaxFailures: 5,
 			LoginLockMinutes: 10,
+		},
+		Registry: RegistryConfig{
+			Enabled:      true,
+			IndexURL:     registry.DefaultIndexURL,
+			PublicKeyHex: registry.DefaultPublicKeyHex,
 		},
 	}
 }
@@ -99,6 +115,25 @@ func Load(path string) (*Config, error) {
 	}
 	if v := os.Getenv("TINYCRON_TRUST_CF_HEADER"); v == "1" || v == "true" || v == "TRUE" {
 		cfg.Security.TrustCFHeader = true
+	}
+	if v := os.Getenv("TINYCRON_REGISTRY_URL"); v != "" {
+		cfg.Registry.IndexURL = v
+	}
+	if v := os.Getenv("TINYCRON_REGISTRY_PUBKEY"); v != "" {
+		cfg.Registry.PublicKeyHex = v
+	}
+	if v := os.Getenv("TINYCRON_REGISTRY_MIRROR"); v != "" {
+		cfg.Registry.MirrorPrefix = v
+	}
+	if v := os.Getenv("TINYCRON_REGISTRY_ENABLED"); v == "0" || v == "false" || v == "FALSE" {
+		cfg.Registry.Enabled = false
+	}
+
+	if cfg.Registry.IndexURL == "" {
+		cfg.Registry.IndexURL = registry.DefaultIndexURL
+	}
+	if cfg.Registry.PublicKeyHex == "" {
+		cfg.Registry.PublicKeyHex = registry.DefaultPublicKeyHex
 	}
 
 	if cfg.Scheduler.MaxConcurrent <= 0 {

@@ -106,4 +106,19 @@ func TestCrossCompilePackAndValidateHelloHTTP(t *testing.T) {
 	if m.ID != "hello-http" || len(sha) != 64 {
 		t.Fatalf("unexpected extracted manifest/sha: id=%s sha=%s", m.ID, sha)
 	}
+
+	// 验证 linux/arm64 交叉编译及架构声明校验
+	armBin := filepath.Join(tmpOut, "hello-http-arm64")
+	armCmd := exec.Command("go", "build", "-trimpath", "-ldflags=-s -w", "-o", armBin, ".")
+	armCmd.Dir = srcDir
+	armCmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH=arm64")
+	if out, err := armCmd.CombinedOutput(); err != nil {
+		t.Fatalf("arm64 cross-compile failed: %v\n%s", err, out)
+	}
+	if _, err := ValidateEntrypointForArch(armBin, "binary", "linux/arm64"); err != nil {
+		t.Fatalf("expected valid linux/arm64 ELF, got: %v", err)
+	}
+	if _, err := ValidateEntrypointForArch(armBin, "binary", "linux/amd64"); err == nil {
+		t.Fatalf("expected architecture mismatch error when validating arm64 ELF as amd64")
+	}
 }

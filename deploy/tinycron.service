@@ -5,6 +5,8 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+User=tinycron
+Group=tinycron
 WorkingDirectory=/opt/tinycron
 ExecStart=/usr/local/bin/tinycron serve -c /opt/tinycron/config.yaml
 Restart=always

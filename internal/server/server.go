@@ -36,10 +36,11 @@ type Server struct {
 	notifier  *notify.Dispatcher
 	limiter   *LoginLimiter
 	mux       *http.ServeMux
-	templates *template.Template
-	staticVer string
-	httpSrv   *http.Server
-	acmeSrv   *http.Server
+	templates      *template.Template
+	staticVer      string
+	httpSrv        *http.Server
+	acmeSrv        *http.Server
+	registryClient *http.Client
 }
 
 // New 创建并初始化 HTTP 服务端。
@@ -111,11 +112,13 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/tokens", s.requireAPI("admin", s.handleCreateToken))
 	s.mux.HandleFunc("DELETE /api/v1/tokens/{id}", s.requireAPI("admin", s.handleRevokeToken))
 
-	// 插件管理
+	// 插件管理与公共插件仓库
 	s.mux.HandleFunc("GET /api/v1/plugins", s.requireAPI("readonly", s.handleListPlugins))
 	s.mux.HandleFunc("POST /api/v1/plugins/upload", s.requireAPI("admin", s.handleUploadPlugin))
 	s.mux.HandleFunc("POST /api/v1/plugins/{id}/toggle", s.requireAPI("admin", s.handleTogglePlugin))
 	s.mux.HandleFunc("DELETE /api/v1/plugins/{id}", s.requireAPI("admin", s.handleDeletePlugin))
+	s.mux.HandleFunc("GET /api/v1/registry/plugins", s.requireAPI("readonly", s.handleListRegistryPlugins))
+	s.mux.HandleFunc("POST /api/v1/registry/install", s.requireAPI("admin", s.handleInstallRegistryPlugin))
 
 	// 任务管理
 	s.mux.HandleFunc("GET /api/v1/tasks", s.requireAPI("readonly", s.handleListTasks))

@@ -169,8 +169,10 @@ func (s *Server) handlePluginsPage(w http.ResponseWriter, r *http.Request) {
 		views = append(views, pluginView{PluginRecord: p, Manifest: m})
 	}
 	s.renderPage(w, "plugins.html", map[string]any{
-		"ActiveNav": "plugins",
-		"Plugins":   views,
+		"ActiveNav":       "plugins",
+		"Plugins":         views,
+		"RegistryEnabled": s.cfg.Registry.Enabled,
+		"HostArch":        plugin.HostTargetArch(),
 	})
 }
 

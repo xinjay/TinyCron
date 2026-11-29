@@ -2,6 +2,9 @@ package server
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"mime/multipart"
@@ -18,6 +21,7 @@ import (
 	"github.com/xinjay/TinyCron/internal/crypto"
 	"github.com/xinjay/TinyCron/internal/notify"
 	"github.com/xinjay/TinyCron/internal/plugin"
+	"github.com/xinjay/TinyCron/internal/registry"
 	"github.com/xinjay/TinyCron/internal/scheduler"
 	"github.com/xinjay/TinyCron/internal/storage"
 )
@@ -285,5 +289,132 @@ func TestTrustCFHeaderLoginLimiter(t *testing.T) {
 	// 另一真实用户虽经过同一本地连接代理，但 CF-Connecting-IP 不同，应正常放行
 	if code := sendLogin("203.0.113.20", "admin123456"); code != http.StatusOK {
 		t.Fatalf("expected legitimate user CF IP allowed (200), got %d", code)
+	}
+}
+
+func TestRegistryMarketplaceInstall(t *testing.T) {
+	srv, ts, store := setupTestServer(t)
+
+	// 打包一个轻量 shell 插件作为模拟仓库构件
+	srcDir := t.TempDir()
+	manifestRaw := []byte("id: market-demo\nname: 市场测试插件\nversion: 1.2.3\ndescription: demo\nruntime: shell\narch: any\nentrypoint: run.sh\n")
+	if err := os.WriteFile(filepath.Join(srcDir, "manifest.yaml"), manifestRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "run.sh"), []byte("#!/bin/sh\necho '{\"msg\":\"ok\",\"summary\":\"ok\"}'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pkgPath := filepath.Join(t.TempDir(), "market-demo-1.2.3.tar.gz")
+	if err := plugin.PackTarGz(srcDir, pkgPath); err != nil {
+		t.Fatal(err)
+	}
+	pkgSHA, pkgSize, err := registry.VerifyFileSHA256(pkgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkgBytes, err := os.ReadFile(pkgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var regURL, sigText string
+	var rawIdx []byte
+	regTS := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/index.json":
+			_, _ = w.Write(rawIdx)
+		case "/index.json.sig":
+			_, _ = w.Write([]byte(sigText))
+		case "/market-demo-1.2.3.tar.gz":
+			_, _ = w.Write(pkgBytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer regTS.Close()
+	regURL = regTS.URL
+
+	idxObj := registry.Index{
+		SchemaVersion: 1,
+		GeneratedAt:   "2026-11-29T12:30:00Z",
+		Plugins: []registry.PluginEntry{
+			{
+				ID:        "market-demo",
+				Name:      "市场测试插件",
+				Version:   "1.2.3",
+				Runtime:   "shell",
+				Privilege: "standard",
+				Artifacts: map[string]registry.Artifact{
+					"any": {
+						URL:       regURL + "/market-demo-1.2.3.tar.gz",
+						PkgSHA256: pkgSHA,
+						SizeBytes: pkgSize,
+					},
+				},
+			},
+		},
+	}
+	rawIdx, _ = json.Marshal(idxObj)
+	sigText, err = registry.SignIndex(rawIdx, hex.EncodeToString(priv))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	srv.cfg.Registry.Enabled = true
+	srv.cfg.Registry.IndexURL = regURL + "/index.json"
+	srv.cfg.Registry.PublicKeyHex = hex.EncodeToString(pub)
+	srv.registryClient = regTS.Client()
+
+	admRaw, admPrefix, admHash, _ := crypto.GenerateScopedToken("admin")
+	if err := store.CreateAPIToken(&storage.APIToken{
+		ID:          "t_reg_adm",
+		Name:        "reg-admin",
+		TokenPrefix: admPrefix,
+		TokenHash:   admHash,
+		Scope:       "admin",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 拉取市场列表
+	listReq, _ := http.NewRequest("GET", ts.URL+"/api/v1/registry/plugins", nil)
+	listReq.Header.Set("Authorization", "Bearer "+admRaw)
+	listRes, err := http.DefaultClient.Do(listReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listRes.Body.Close()
+	if listRes.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 listing registry, got %d", listRes.StatusCode)
+	}
+	var listBody map[string]any
+	_ = json.NewDecoder(listRes.Body).Decode(&listBody)
+	items, _ := listBody["plugins"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("expected 1 plugin from registry, got %v", listBody)
+	}
+
+	// 2. 一键验签安装
+	instReq, _ := http.NewRequest("POST", ts.URL+"/api/v1/registry/install", strings.NewReader(`{"id":"market-demo"}`))
+	instReq.Header.Set("Authorization", "Bearer "+admRaw)
+	instReq.Header.Set("Content-Type", "application/json")
+	instRes, err := http.DefaultClient.Do(instReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer instRes.Body.Close()
+	if instRes.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(instRes.Body)
+		t.Fatalf("expected 200 installing registry plugin, got %d: %s", instRes.StatusCode, b)
+	}
+
+	installed, err := store.GetPlugin("market-demo")
+	if err != nil || installed.Version != "1.2.3" {
+		t.Fatalf("expected installed plugin version 1.2.3, got err=%v plugin=%+v", err, installed)
 	}
 }

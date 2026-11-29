@@ -17,6 +17,7 @@ import (
 	"github.com/xinjay/TinyCron/internal/crypto"
 	"github.com/xinjay/TinyCron/internal/notify"
 	"github.com/xinjay/TinyCron/internal/plugin"
+	"github.com/xinjay/TinyCron/internal/registry"
 	"github.com/xinjay/TinyCron/internal/scheduler"
 	"github.com/xinjay/TinyCron/internal/storage"
 )
@@ -383,7 +384,151 @@ func (s *Server) handleUploadPlugin(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) getRegistryHTTPClient() *http.Client {
+	if s.registryClient != nil {
+		return s.registryClient
+	}
+	return &http.Client{Timeout: 60 * time.Second}
+}
+
+func (s *Server) handleListRegistryPlugins(w http.ResponseWriter, r *http.Request) {
+	if !s.cfg.Registry.Enabled {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":        true,
+			"enabled":   false,
+			"host_arch": plugin.HostTargetArch(),
+			"plugins":   []any{},
+		})
+		return
+	}
+	idx, err := registry.FetchAndVerifyIndex(
+		r.Context(),
+		s.getRegistryHTTPClient(),
+		s.cfg.Registry.IndexURL,
+		s.cfg.Registry.PublicKeyHex,
+		s.cfg.Registry.MirrorPrefix,
+	)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+
+	installed, _ := s.store.ListPlugins()
+	instVer := make(map[string]string, len(installed))
+	for _, p := range installed {
+		instVer[p.ID] = p.Version
+	}
+
+	hostArch := plugin.HostTargetArch()
+	type registryPluginView struct {
+		registry.PluginEntry
+		HostArch         string `json:"host_arch"`
+		Supported        bool   `json:"supported"`
+		InstalledVersion string `json:"installed_version"`
+		UpdateAvailable  bool   `json:"update_available"`
+	}
+	items := make([]registryPluginView, 0, len(idx.Plugins))
+	for _, entry := range idx.Plugins {
+		_, _, supported := registry.SelectArtifact(entry, hostArch)
+		curVer := instVer[entry.ID]
+		items = append(items, registryPluginView{
+			PluginEntry:      entry,
+			HostArch:         hostArch,
+			Supported:        supported,
+			InstalledVersion: curVer,
+			UpdateAvailable:  curVer != "" && curVer != entry.Version,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":           true,
+		"enabled":      true,
+		"host_arch":    hostArch,
+		"generated_at": idx.GeneratedAt,
+		"plugins":      items,
+	})
+}
+
+func (s *Server) handleInstallRegistryPlugin(w http.ResponseWriter, r *http.Request) {
+	if !s.cfg.Registry.Enabled {
+		writeError(w, http.StatusForbidden, "配置文件已禁用公共插件仓库 (registry.enabled=false)")
+		return
+	}
+	var req struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "无效的 JSON 请求")
+		return
+	}
+	id := strings.TrimSpace(req.ID)
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "插件 id 不能为空")
+		return
+	}
+
+	client := s.getRegistryHTTPClient()
+	idx, err := registry.FetchAndVerifyIndex(
+		r.Context(),
+		client,
+		s.cfg.Registry.IndexURL,
+		s.cfg.Registry.PublicKeyHex,
+		s.cfg.Registry.MirrorPrefix,
+	)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+
+	var target *registry.PluginEntry
+	for i := range idx.Plugins {
+		if idx.Plugins[i].ID == id {
+			target = &idx.Plugins[i]
+			break
+		}
+	}
+	if target == nil {
+		writeError(w, http.StatusNotFound, fmt.Sprintf("官方仓库中未找到插件 %q（或该插件不符合 3A 零特权规范已被过滤）", id))
+		return
+	}
+
+	hostArch := plugin.HostTargetArch()
+	_, art, ok := registry.SelectArtifact(*target, hostArch)
+	if !ok {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("插件 %q 暂未提供适配当前宿主机架构 %s 的构建包", id, hostArch))
+		return
+	}
+
+	tmpPath, filename, err := registry.DownloadArtifactToTemp(
+		r.Context(),
+		client,
+		art,
+		s.cfg.Registry.MirrorPrefix,
+		s.cfg.PluginsDir(),
+	)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	defer os.Remove(tmpPath)
+
+	m, sha, err := s.installPluginFileExpected(tmpPath, filename, target.ID, target.Version)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":     true,
+		"plugin": m,
+		"sha256": sha,
+		"source": "registry",
+	})
+}
+
 func (s *Server) installPluginFile(pkgPath, filename string) (*plugin.Manifest, string, error) {
+	return s.installPluginFileExpected(pkgPath, filename, "", "")
+}
+
+func (s *Server) installPluginFileExpected(pkgPath, filename, expectedID, expectedVersion string) (*plugin.Manifest, string, error) {
 	stageDir, err := os.MkdirTemp(s.cfg.PluginsDir(), ".stage-*")
 	if err != nil {
 		return nil, "", err
@@ -393,6 +538,15 @@ func (s *Server) installPluginFile(pkgPath, filename string) (*plugin.Manifest, 
 	m, sha, err := plugin.ExtractAndValidateFile(pkgPath, filename, stageDir)
 	if err != nil {
 		return nil, "", err
+	}
+	if err := plugin.ValidateHostCompatibility(m); err != nil {
+		return nil, "", err
+	}
+	if expectedID != "" && m.ID != expectedID {
+		return nil, "", fmt.Errorf("插件包内部 ID (%s) 与仓库索引 (%s) 不一致", m.ID, expectedID)
+	}
+	if expectedVersion != "" && m.Version != expectedVersion {
+		return nil, "", fmt.Errorf("插件包内部版本 (%s) 与仓库索引 (%s) 不一致", m.Version, expectedVersion)
 	}
 
 	targetDir := filepath.Join(s.cfg.PluginsDir(), m.ID)

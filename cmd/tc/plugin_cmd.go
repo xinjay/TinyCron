@@ -16,11 +16,12 @@ import (
 	"time"
 
 	"github.com/xinjay/TinyCron/internal/plugin"
+	"gopkg.in/yaml.v3"
 )
 
 func handlePluginCmd(args []string, jsonMode bool) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "用法: tc plugin <init|test|pack|push|list|delete> [参数]")
+		fmt.Fprintln(os.Stderr, "用法: tc plugin <init|test|pack|push|search|install|upgrade|list|delete> [参数]")
 		return 2
 	}
 	sub := args[0]
@@ -35,6 +36,10 @@ func handlePluginCmd(args []string, jsonMode bool) int {
 		return cmdPluginPack(rest, jsonMode)
 	case "push":
 		return cmdPluginPush(rest, jsonMode)
+	case "search":
+		return cmdPluginSearch(rest, jsonMode)
+	case "install", "upgrade":
+		return cmdPluginInstall(rest, jsonMode)
 	case "list":
 		return cmdPluginList(jsonMode)
 	case "delete":
@@ -47,6 +52,9 @@ func handlePluginCmd(args []string, jsonMode bool) int {
 func cmdPluginInit(args []string, jsonMode bool) int {
 	fs := flag.NewFlagSet("plugin init", flag.ContinueOnError)
 	sdkPath := fs.String("sdk-path", "", "可选：本地 sdk 目录路径（用于生成 replace）")
+	sdkVersion := fs.String("sdk-version", "v0.1.0", "TinyCron SDK 版本 Tag")
+	arch := fs.String("arch", "linux/amd64", "默认目标架构（linux/amd64 或 linux/arm64）")
+	noReplace := fs.Bool("no-replace", false, "禁用自动本地 sdk replace，强制引用远程发布版本")
 	if err := parseFlagsFlex(fs, args); err != nil {
 		return 2
 	}
@@ -65,7 +73,9 @@ name: %s
 version: 0.1.0
 description: 基于 tinycron-sdk 的自动化插件
 runtime: binary
+arch: %s
 entrypoint: %s
+license: MIT
 default_timeout_sec: 60
 max_recommended_mem_mb: 32
 
@@ -80,11 +90,11 @@ secrets:
   - key: api_key
     label: API 密钥
     required: false
-`, id, id, id)
+`, id, id, *arch, id)
 
-	goModContent := "module " + id + "\n\ngo 1.22\n\nrequire github.com/xinjay/TinyCron/sdk v0.0.0\n"
+	goModContent := fmt.Sprintf("module %s\n\ngo 1.22\n\nrequire github.com/xinjay/TinyCron/sdk %s\n", id, *sdkVersion)
 	resolvedSDK := *sdkPath
-	if resolvedSDK == "" {
+	if resolvedSDK == "" && !*noReplace {
 		resolvedSDK = detectLocalSDKDir()
 	}
 	if resolvedSDK != "" {
@@ -314,6 +324,7 @@ func cmdPluginTest(args []string, jsonMode bool) int {
 func cmdPluginPack(args []string, jsonMode bool) int {
 	fs := flag.NewFlagSet("plugin pack", flag.ContinueOnError)
 	outPath := fs.String("o", "", "输出 .tar.gz 路径（默认 <plugin-id>-<version>.tar.gz）")
+	archFlag := fs.String("arch", "", "覆盖目标编译架构（linux/amd64 或 linux/arm64）")
 	if err := parseFlagsFlex(fs, args); err != nil {
 		return 2
 	}
@@ -331,6 +342,25 @@ func cmdPluginPack(args []string, jsonMode bool) int {
 		return failCLI(jsonMode, err)
 	}
 
+	targetArch := m.Arch
+	stagedManifestBytes := rawManifest
+	if *archFlag != "" {
+		targetArch = strings.TrimSpace(*archFlag)
+		m.Arch = targetArch
+		if err := m.Validate(); err != nil {
+			return failCLI(jsonMode, err)
+		}
+		var doc map[string]any
+		if err := yaml.Unmarshal(rawManifest, &doc); err != nil {
+			return failCLI(jsonMode, err)
+		}
+		doc["arch"] = targetArch
+		stagedManifestBytes, err = yaml.Marshal(doc)
+		if err != nil {
+			return failCLI(jsonMode, err)
+		}
+	}
+
 	targetPkg := *outPath
 	if targetPkg == "" {
 		targetPkg = fmt.Sprintf("%s-%s.tar.gz", m.ID, m.Version)
@@ -342,7 +372,7 @@ func cmdPluginPack(args []string, jsonMode bool) int {
 	}
 	defer os.RemoveAll(stageDir)
 
-	if err := os.WriteFile(filepath.Join(stageDir, "manifest.yaml"), rawManifest, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(stageDir, "manifest.yaml"), stagedManifestBytes, 0o644); err != nil {
 		return failCLI(jsonMode, err)
 	}
 
@@ -352,11 +382,15 @@ func cmdPluginPack(args []string, jsonMode bool) int {
 	}
 
 	if m.Runtime == "binary" {
+		goArch := "amd64"
+		if targetArch == "linux/arm64" {
+			goArch = "arm64"
+		}
 		buildCmd := exec.Command("go", "build", "-trimpath", "-ldflags=-s -w", "-o", stageEntry, ".")
 		buildCmd.Dir = dir
-		buildCmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH=amd64")
+		buildCmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+goArch)
 		if out, err := buildCmd.CombinedOutput(); err != nil {
-			return failCLI(jsonMode, fmt.Errorf("linux/amd64 静态交叉编译失败: %w\n%s", err, string(out)))
+			return failCLI(jsonMode, fmt.Errorf("%s 静态交叉编译失败: %w\n%s", targetArch, err, string(out)))
 		}
 	} else {
 		srcEntry := filepath.Join(dir, filepath.FromSlash(m.Entrypoint))
@@ -372,7 +406,10 @@ func cmdPluginPack(args []string, jsonMode bool) int {
 	if err := plugin.PackTarGz(stageDir, targetPkg); err != nil {
 		return failCLI(jsonMode, err)
 	}
-	sha, _ := plugin.ValidateEntrypoint(stageEntry, m.Runtime)
+	sha, err := plugin.ValidateEntrypointForArch(stageEntry, m.Runtime, m.Arch)
+	if err != nil {
+		return failCLI(jsonMode, err)
+	}
 	info, _ := os.Stat(targetPkg)
 	var sizeBytes int64
 	if info != nil {
@@ -387,10 +424,10 @@ func cmdPluginPack(args []string, jsonMode bool) int {
 			"package":     targetPkg,
 			"size_bytes":  sizeBytes,
 			"bin_sha256":  sha,
-			"target_arch": "linux/amd64 (static)",
+			"target_arch": m.Arch + " (static)",
 		})
 	} else {
-		fmt.Printf("打包成功: %s (size=%dB, sha256=%s, linux/amd64 static verified)\n", targetPkg, sizeBytes, sha[:12])
+		fmt.Printf("打包成功: %s (size=%dB, sha256=%s, %s static verified)\n", targetPkg, sizeBytes, sha[:12], m.Arch)
 	}
 	return 0
 }
@@ -450,6 +487,91 @@ func cmdPluginDelete(args []string, jsonMode bool) int {
 	}
 	var res map[string]any
 	if err := client.DoJSON("DELETE", "/api/v1/plugins/"+args[0], nil, &res); err != nil {
+		return failCLI(jsonMode, err)
+	}
+	outputJSON(res)
+	return 0
+}
+
+func cmdPluginSearch(args []string, jsonMode bool) int {
+	keyword := ""
+	if len(args) > 0 {
+		keyword = strings.ToLower(strings.TrimSpace(args[0]))
+	}
+	cfg, err := loadCLIConfig()
+	if err != nil {
+		return failCLI(jsonMode, err)
+	}
+	client, err := NewAPIClient(cfg)
+	if err != nil {
+		return failCLI(jsonMode, err)
+	}
+	var res struct {
+		OK       bool             `json:"ok"`
+		Enabled  bool             `json:"enabled"`
+		HostArch string           `json:"host_arch"`
+		Plugins  []map[string]any `json:"plugins"`
+	}
+	if err := client.DoJSON("GET", "/api/v1/registry/plugins", nil, &res); err != nil {
+		return failCLI(jsonMode, err)
+	}
+	var matched []map[string]any
+	for _, p := range res.Plugins {
+		if keyword == "" {
+			matched = append(matched, p)
+			continue
+		}
+		hay := strings.ToLower(fmt.Sprintf("%v %v %v", p["id"], p["name"], p["description"]))
+		if strings.Contains(hay, keyword) {
+			matched = append(matched, p)
+		}
+	}
+	if jsonMode {
+		outputJSON(map[string]any{
+			"ok":        true,
+			"enabled":   res.Enabled,
+			"host_arch": res.HostArch,
+			"plugins":   matched,
+		})
+		return 0
+	}
+	if !res.Enabled {
+		fmt.Println("服务端已禁用公共插件仓库 (registry.enabled=false)")
+		return 0
+	}
+	if len(matched) == 0 {
+		fmt.Println("未匹配到符合条件的官方插件")
+		return 0
+	}
+	for _, p := range matched {
+		inst, _ := p["installed_version"].(string)
+		status := "未安装"
+		if inst != "" {
+			if upd, _ := p["update_available"].(bool); upd {
+				status = fmt.Sprintf("可升级 (%s -> %v)", inst, p["version"])
+			} else {
+				status = "已安装 v" + inst
+			}
+		}
+		fmt.Printf("%-18s v%-8v [%-6s] %s - %v\n", p["id"], p["version"], status, p["name"], p["description"])
+	}
+	return 0
+}
+
+func cmdPluginInstall(args []string, jsonMode bool) int {
+	if len(args) < 1 {
+		return failCLI(jsonMode, errors.New("请指定官方插件 ID，例如: tc plugin install ssl-cert-watch"))
+	}
+	cfg, err := loadCLIConfig()
+	if err != nil {
+		return failCLI(jsonMode, err)
+	}
+	client, err := NewAPIClient(cfg)
+	if err != nil {
+		return failCLI(jsonMode, err)
+	}
+	var res map[string]any
+	if err := client.DoJSON("POST", "/api/v1/registry/install", map[string]any{"id": args[0]}, &res); err != nil {
 		return failCLI(jsonMode, err)
 	}
 	outputJSON(res)

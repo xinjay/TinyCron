@@ -13,6 +13,7 @@ var (
 	idRegex      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,48}$`)
 	paramKeyRe   = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]{0,63}$`)
 	validRuntime = map[string]bool{"binary": true, "shell": true}
+	validArch    = map[string]bool{"linux/amd64": true, "linux/arm64": true}
 	validTypes   = map[string]bool{"string": true, "int": true, "bool": true, "select": true, "textarea": true}
 )
 
@@ -37,16 +38,21 @@ type SecretSpec struct {
 
 // Manifest 描述插件包的元数据、运行入口与参数/密钥 Schema。
 type Manifest struct {
-	ID                  string       `yaml:"id" json:"id"`
-	Name                string       `yaml:"name" json:"name"`
-	Version             string       `yaml:"version" json:"version"`
-	Description         string       `yaml:"description,omitempty" json:"description,omitempty"`
-	Runtime             string       `yaml:"runtime" json:"runtime"`
-	Entrypoint          string       `yaml:"entrypoint" json:"entrypoint"`
-	DefaultTimeoutSec   int          `yaml:"default_timeout_sec,omitempty" json:"default_timeout_sec,omitempty"`
-	MaxRecommendedMemMB int          `yaml:"max_recommended_mem_mb,omitempty" json:"max_recommended_mem_mb,omitempty"`
-	Params              []ParamSpec  `yaml:"params,omitempty" json:"params,omitempty"`
-	Secrets             []SecretSpec `yaml:"secrets,omitempty" json:"secrets,omitempty"`
+	ID                 string       `yaml:"id" json:"id"`
+	Name               string       `yaml:"name" json:"name"`
+	Version            string       `yaml:"version" json:"version"`
+	Description        string       `yaml:"description,omitempty" json:"description,omitempty"`
+	Runtime            string       `yaml:"runtime" json:"runtime"`
+	Arch               string       `yaml:"arch,omitempty" json:"arch,omitempty"`
+	Entrypoint         string       `yaml:"entrypoint" json:"entrypoint"`
+	Author             string       `yaml:"author,omitempty" json:"author,omitempty"`
+	License            string       `yaml:"license,omitempty" json:"license,omitempty"`
+	SourceURL          string       `yaml:"source_url,omitempty" json:"source_url,omitempty"`
+	MinTinyCronVersion string       `yaml:"min_tinycron_version,omitempty" json:"min_tinycron_version,omitempty"`
+	DefaultTimeoutSec  int          `yaml:"default_timeout_sec,omitempty" json:"default_timeout_sec,omitempty"`
+	MaxRecommendedMemMB int         `yaml:"max_recommended_mem_mb,omitempty" json:"max_recommended_mem_mb,omitempty"`
+	Params             []ParamSpec  `yaml:"params,omitempty" json:"params,omitempty"`
+	Secrets            []SecretSpec `yaml:"secrets,omitempty" json:"secrets,omitempty"`
 }
 
 // ParseManifest 解析并校验 manifest.yaml 字节流。
@@ -74,6 +80,23 @@ func (m *Manifest) Validate() error {
 	}
 	if !validRuntime[m.Runtime] {
 		return fmt.Errorf("不支持的 runtime %q（仅允许 binary 或 shell）", m.Runtime)
+	}
+	m.Arch = strings.TrimSpace(m.Arch)
+	if m.Arch == "" {
+		if m.Runtime == "shell" {
+			m.Arch = "any"
+		} else {
+			m.Arch = "linux/amd64"
+		}
+	}
+	if m.Runtime == "binary" && !validArch[m.Arch] {
+		return fmt.Errorf("不支持的目标架构 %q（binary 插件仅支持 linux/amd64 或 linux/arm64）", m.Arch)
+	}
+	if m.Runtime == "shell" && m.Arch != "any" && !validArch[m.Arch] {
+		return fmt.Errorf("不支持的目标架构 %q", m.Arch)
+	}
+	if m.SourceURL != "" && !strings.HasPrefix(m.SourceURL, "https://") && !strings.HasPrefix(m.SourceURL, "http://") {
+		return fmt.Errorf("无效的 source_url %q（须为 http/https 地址）", m.SourceURL)
 	}
 	if strings.TrimSpace(m.Entrypoint) == "" || strings.Contains(m.Entrypoint, "..") || strings.HasPrefix(m.Entrypoint, "/") || strings.Contains(m.Entrypoint, "\\") {
 		return fmt.Errorf("无效的 entrypoint 路径 %q", m.Entrypoint)

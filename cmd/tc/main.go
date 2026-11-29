@@ -67,10 +67,12 @@ func printHelp() {
 核心命令:
   auth login --endpoint <url> --token <token>   保存并验证远程连接配置
   status                                        查看远程 VPS 内存与调度状态
-  plugin init <dir> [--sdk-path <path>]         生成新插件脚手架
+  plugin init <dir> [--arch linux/amd64|arm64]  生成新插件脚手架
   plugin test <dir> [--input file.json]         本地模拟 stdin/环境变量干跑测试
-  plugin pack <dir> [-o pkg.tar.gz]             交叉编译 linux/amd64 静态二进制并校验打包
+  plugin pack <dir> [--arch ...] [-o pkg]       交叉编译静态二进制并校验打包
   plugin push <pkg.tar.gz>                      上传插件包到远程调度器热部署
+  plugin search [keyword]                       从官方策展仓库检索 3A 零特权插件
+  plugin install | upgrade <id>                 远程控制服务端验签安装/升级官方插件
   plugin list | delete <id>                     列出或删除已安装插件
   task list | create | update | delete          任务增删改查
   task set-secret <task_id> <key> --stdin|--clear  安全注入或清空加密 Secret
