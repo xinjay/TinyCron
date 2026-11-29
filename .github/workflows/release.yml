@@ -1,0 +1,72 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run unit tests
+        run: |
+          go test ./...
+          (cd sdk && go test ./...)
+
+      - name: Build release binaries
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [[ -z "${VERSION}" || "${GITHUB_REF_TYPE:-}" != "tag" ]]; then
+            VERSION="dev"
+          fi
+
+          mkdir -p release-assets
+
+          # Server binaries (Linux amd64 / arm64)
+          for arch in amd64 arm64; do
+            GOOS=linux GOARCH="$arch" go build -trimpath -ldflags="-s -w" \
+              -o "release-assets/tinycron-linux-${arch}" ./cmd/tinycron
+          done
+
+          # CLI binaries (Linux / macOS / Windows)
+          for target in "linux/amd64" "linux/arm64" "darwin/amd64" "darwin/arm64" "windows/amd64"; do
+            os="${target%/*}"
+            arch="${target#*/}"
+            ext=""
+            if [[ "$os" == "windows" ]]; then
+              ext=".exe"
+            fi
+            GOOS="$os" GOARCH="$arch" go build -trimpath \
+              -ldflags="-s -w -X main.cliVersion=${VERSION}" \
+              -o "release-assets/tc-${os}-${arch}${ext}" ./cmd/tc
+          done
+
+          # Bundle deploy scripts for convenience
+          tar -czf release-assets/tinycron-deploy.tar.gz -C deploy install.sh tinycron.service config.example.yaml cf-iptables.sh
+
+          (cd release-assets && sha256sum * > checksums.txt)
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          generate_release_notes: true
+          files: release-assets/*

@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const cliVersion = "0.1.0"
+var cliVersion = "0.1.0"
 
 func main() {
 	os.Exit(run(os.Args[1:]))

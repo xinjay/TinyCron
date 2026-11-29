@@ -1,6 +1,6 @@
 # TinyCron 系统架构详细设计文档
 
-本文档基于已签收的 [轻量化vps自动化统一调度管理后端.md](file:///g:/Projects/TinyCron/轻量化vps自动化统一调度管理后端.md) 编写，作为后续代码实现、数据库迁移、API 开发与 AI Skill 编写的权威工程蓝图。
+本文档基于已签收的 [spec.zh-CN.md](spec.zh-CN.md) 编写，作为后续代码实现、数据库迁移、API 开发与 AI Skill 编写的权威工程蓝图。
 
 ---
 

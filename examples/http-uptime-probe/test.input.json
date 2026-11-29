@@ -1,0 +1,13 @@
+{
+  "task_id": "test-uptime-probe",
+  "run_id": "run-001",
+  "trigger": "manual",
+  "config": {
+    "url": "https://example.com",
+    "method": "GET",
+    "expect_status": 200,
+    "keyword": "Example Domain",
+    "timeout_sec": 10
+  },
+  "secrets": {}
+}

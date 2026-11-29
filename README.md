@@ -1,61 +1,154 @@
-# TinyCron — 极轻量化 VPS 自动化框架与统一调度管理后端
+<div align="center">
 
-专为 **512MB RAM / CentOS 7 (x86_64)** 低配 VPS 设计的单二进制自动化调度平台。采用 **纯 Go 静态编译（`CGO_ENABLED=0`）+ 短生命周期独立子进程插件契约 + 零外部运行时依赖**，服务端常驻内存控制在 **15~25MB**，任务执行结束即 100% 释放内存。
+# TinyCron
 
-## 核心特性
+**Ultra-lightweight, single-binary automation scheduler & plugin runtime built for 512MB RAM Linux VPS.**
 
-- **零依赖插件 SDK (`sdk/`)**：仅依赖 Go 标准库，支持 `stdin` JSON 安全传参（含加密 Secrets）、`stdout` JSONL 结构化日志与摘要提取、`TC_DATA_DIR` 原子状态读写、标准退出码（`0` 成功 / `78` 条件跳过 / `1` 失败）。
-- **Plugin 与 Task 1:N 解耦**：一套插件模板可挂载多个独立参数、Secrets 与 Cron 表达式的任务实例。
-- **512MB 防 OOM 安全网**：全局并发上限控制（默认 `2`）、`/proc/meminfo` 低内存熔断（默认 `< 64MB` 拒绝拉起并发告警）、`Setpgid` 进程组强杀防孤儿进程、单次 1MB 日志截断与自动轮转清理。
-- **HTTPS 与分层鉴权**：支持绑定域名内置 Let's Encrypt 自动 HTTPS；Web 管理员密码（低内存 Argon2id）+ 可选 TOTP 2FA + IP 防爆破；CLI 分级 Token（`readonly` / `operator` / `admin`）；Task Secrets 采用 **AES-256-GCM** 静态加密存储。
-- **离线极简 Web UI**：Go Template + HTMX + Alpine.js 全量 `go:embed` 打入单二进制，支持动态 Schema 表单与 SSE 实时终端日志流。
-- **CLI 与双 AI Skill 闭环**：本地跨平台 `tc` 工具支持一键脚手架、模拟干跑、静态 ELF 校验打包与远程管理；配套 `tinycron-plugin-dev` 与 `tinycron-ops` 技能规范。
+**English** | [简体中文](README_zh-CN.md)
 
----
+[![CI](https://github.com/xinjay/TinyCron/actions/workflows/ci.yml/badge.svg)](https://github.com/xinjay/TinyCron/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/xinjay/TinyCron?include_prereleases)](https://github.com/xinjay/TinyCron/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Go](https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go)](go.mod)
 
-## 目录导航
-
-- 需求规格书：[轻量化vps自动化统一调度管理后端.md](轻量化vps自动化统一调度管理后端.md)
-- 架构详细设计：[docs/architecture.md](docs/architecture.md)
-- 零依赖插件 SDK：[sdk/](sdk/)
-- 示例插件：[examples/hello-http/](examples/hello-http/)
-- AI Skills：[tinycron-plugin-dev](skills/tinycron-plugin-dev/SKILL.md) | [tinycron-ops](skills/tinycron-ops/SKILL.md)
-- CentOS 7 部署套件：[deploy/](deploy/)
+</div>
 
 ---
 
-## 本地构建与 CentOS 7 部署
+TinyCron is a pure-Go (`CGO_ENABLED=0`) automation platform engineered specifically for low-memory Linux servers (such as 512MB VPS instances on Debian, Ubuntu, CentOS, or AlmaLinux across `amd64` and `arm64`).
 
-### 1. 在本地开发机交叉编译服务端（Linux x86_64 纯静态）
-```powershell
-# PowerShell (Windows)
-$env:CGO_ENABLED="0"; $env:GOOS="linux"; $env:GOARCH="amd64"
-go build -trimpath -ldflags="-s -w" -o tinycron-linux-amd64 ./cmd/tinycron
-Remove-Item Env:CGO_ENABLED,Env:GOOS,Env:GOARCH
-```
+Instead of bundling Node.js, Python, or Docker daemons, TinyCron embeds its entire Web UI into a single static binary keeping idle memory around **15–25 MB**, and executes tasks as **short-lived isolated child processes** that return 100% of their RAM to the OS immediately upon exit.
 
-### 2. 编译本地 `tc` 管理工具
-```powershell
-go install ./cmd/tc
-```
+---
 
-### 3. 上传并部署到 CentOS 7 VPS
-将 `tinycron-linux-amd64` 与 `deploy/` 上传至服务器后执行：
+## Why TinyCron?
+
+| Dimension | System `crontab` + Scripts | Heavyweight Panels (e.g. Docker / Node / Python) | **TinyCron** |
+| :--- | :--- | :--- | :--- |
+| **Idle Memory** | ~0 MB | Often 150–400+ MB | **15–25 MB** (single static Go binary) |
+| **OOM Protection** | None (runaway jobs crash VPS) | Heavy container overhead | **Pre-flight `/proc/meminfo` circuit breaker** + global concurrency cap + `Setpgid` process-group kill |
+| **Secrets & Security** | Plaintext in files/env | Varies | **AES-256-GCM** encrypted secrets via `stdin`, low-privilege `tinycron` user, Argon2id + optional TOTP 2FA |
+| **Plugin & Task Reuse** | Copy-paste scripts & cron lines | Often tied to single script | **1:N decoupling** (1 plugin template -> N tasks with isolated params, secrets, and `TC_DATA_DIR`) |
+| **Supply-Chain & AI Workflow** | Manual SSH editing | Manual UI editing | **Ed25519-verified** plugin marketplace + local `tc` CLI + built-in **AI Skills** (`tinycron-plugin-dev` & `tinycron-ops`) |
+
+---
+
+## Key Features
+
+- **Zero-Dependency Plugin SDK ([sdk/](sdk/))**: Uses only the Go standard library. Supports `stdin` JSON input (with decrypted secrets), `stdout` JSONL structured logging & `log.Summary`, atomic state persistence in `TC_DATA_DIR`, and standard exit codes (`0` success / `78` skipped / `1` failed).
+- **512MB Anti-OOM Guardrails**: Global concurrency limit (default `2`), `/proc/meminfo` low-memory circuit breaker (default `< 64 MB` skips scheduling & alerts), `Setpgid` process-group termination to prevent orphan processes, and `1 MB` per-run log truncation with retention pruning.
+- **Ed25519-Verified Plugin Marketplace**: Built-in multi-arch plugin registry client with mandatory Ed25519 signature verification and optional mirror prefix support, backed by the official curated registry [tinycron-plugins](https://github.com/xinjay/tinycron-plugins) (`cf-ddns`, `s3-backup`, `http-probe-pro`, `ssl-cert-watch`).
+- **Hardened HTTPS & Layered Auth**: Built-in Let's Encrypt auto-HTTPS (or custom certs + [cf-iptables.sh](deploy/cf-iptables.sh) Cloudflare-only port 443 firewall script); Web admin auth (low-memory Argon2id + optional TOTP 2FA + IP brute-force lockout); scoped CLI tokens (`readonly` / `operator` / `admin`).
+- **Embedded Minimalist Web UI**: Go Template + HTMX + Alpine.js bundled via `go:embed`—supports dynamic schema-driven forms, mobile-responsive layout, and live SSE log streaming with zero external CDN dependencies.
+- **CLI + Dual AI Skill Loop**: Cross-platform `tc` CLI (`init` / `test` / `pack` / `push` / `task` / `runs` / `logs`) paired with [tinycron-plugin-dev](skills/tinycron-plugin-dev/SKILL.md) and [tinycron-ops](skills/tinycron-ops/SKILL.md) so AI agents can scaffold, dry-run, package, deploy, and troubleshoot tasks end-to-end.
+
+---
+
+## Screenshots
+
+<details open>
+<summary><b>Dashboard — 17.7 MB heap usage on a 512MB VPS & anti-OOM circuit breaker</b></summary>
+
+![TinyCron Dashboard](docs/images/dashboard.png)
+
+</details>
+
+<details open>
+<summary><b>Plugin Marketplace — Unprivileged binaries with Ed25519 signature verification</b></summary>
+
+![TinyCron Plugin Marketplace](docs/images/marketplace.png)
+
+</details>
+
+<details open>
+<summary><b>Task Scheduler — Cron schedules, overlap policies & Webhook triggers</b></summary>
+
+![TinyCron Task Scheduler](docs/images/tasks.png)
+
+</details>
+
+---
+
+## Quick Start (Linux `amd64` / `arm64`, systemd)
+
+### 1. One-Line Install on VPS
+
 ```bash
-cd deploy
-sudo bash install.sh ../tinycron-linux-amd64
-```
-若使用自定义域名启用自动 HTTPS，请编辑 `/opt/tinycron/config.yaml` 填入 `server.domain`（需确保公网 `80` 和 `443` 端口放通），重启服务后初始化管理员与 CLI Token：
-```bash
-sudo tinycron init-admin -c /opt/tinycron/config.yaml --username admin --password '<强密码>'
-sudo tinycron token create -c /opt/tinycron/config.yaml --name local-cli --scope admin
+curl -fsSL https://raw.githubusercontent.com/xinjay/TinyCron/main/deploy/install.sh | sudo bash
 ```
 
-### 4. 本地开发插件并推送上线
+> If your server has slow GitHub connectivity, pass a mirror prefix:
+> ```bash
+> curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/xinjay/TinyCron/main/deploy/install.sh | sudo TINYCRON_MIRROR="https://ghfast.top/" bash
+> ```
+
+The installer creates an unprivileged `tinycron` system user, sets up `/opt/tinycron` with strict permissions, verifies the release SHA-256 checksum, grants `cap_net_bind_service` (for ports 80/443 without running as root), and starts the `systemd` service.
+
+### 2. Initialize Admin Account & CLI Token
+
+> **Important**: Always run CLI DB initialization commands as the `tinycron` user (not `root`) to keep SQLite file ownership consistent with the daemon.
+
 ```bash
-tc auth login --endpoint https://你的域名 --token <tc_ad_...>
+# Optional: enable automatic HTTPS by setting server.domain in /opt/tinycron/config.yaml
+sudo vi /opt/tinycron/config.yaml && sudo systemctl restart tinycron
+
+# Create Web Admin account
+sudo su -s /bin/sh tinycron -c "tinycron init-admin -c /opt/tinycron/config.yaml --username admin --password '<STRONG_PASSWORD>'"
+
+# Issue an admin token for remote `tc` CLI management
+sudo su -s /bin/sh tinycron -c "tinycron token create -c /opt/tinycron/config.yaml --name local-cli --scope admin"
+```
+
+### 3. Develop, Dry-Run, and Deploy a Plugin Locally
+
+Download `tc` for your workstation from [GitHub Releases](https://github.com/xinjay/TinyCron/releases) (or build from source with `go install ./cmd/tc`), then:
+
+```bash
+tc auth login --endpoint https://your-domain.example --token <tc_ad_...>
 tc plugin init ./my-job --sdk-path ./sdk
-tc plugin test ./my-job
+tc plugin test ./my-job --input ./my-job/test.input.json
 tc plugin pack ./my-job -o my-job.tar.gz
 tc plugin push my-job.tar.gz
 ```
+
+---
+
+## Ready-to-Use Example Plugins
+
+Explore [examples/](examples/) for zero-dependency reference plugins built with `sdk/`:
+
+- **[ssl-expiry-watch](examples/ssl-expiry-watch/)**: Checks TLS/SSL certificate expiration across multiple domains, alerts when remaining validity drops below a threshold, and supports Webhook notifications.
+- **[http-uptime-probe](examples/http-uptime-probe/)**: Periodically probes HTTP/HTTPS endpoints (status code + 64KB-bounded keyword check) and leverages `TC_DATA_DIR` state persistence to fire Webhook alerts **only on `UP <-> DOWN` transitions**.
+- **[hello-http](examples/hello-http/)**: Minimal HTTP probe template demonstrating `sdk.Run`, `secrets` injection, and `log.Summary`.
+
+---
+
+## Build from Source
+
+```bash
+# Build static Linux server binary (amd64 or arm64)
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o tinycron-linux-amd64 ./cmd/tinycron
+
+# Install local `tc` CLI
+go install ./cmd/tc
+
+# Run unit tests
+go test ./...
+(cd sdk && go test ./...)
+```
+
+---
+
+## Documentation & Repo Structure
+
+- Architecture Design (zh-CN): [docs/architecture.md](docs/architecture.md)
+- Product Specification (zh-CN): [docs/spec.zh-CN.md](docs/spec.zh-CN.md)
+- Zero-Dependency Plugin SDK: [sdk/](sdk/)
+- Deployment Suite & Cloudflare Firewall Helper: [deploy/](deploy/)
+- AI Agent Skills: [tinycron-plugin-dev](skills/tinycron-plugin-dev/SKILL.md) | [tinycron-ops](skills/tinycron-ops/SKILL.md)
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE).

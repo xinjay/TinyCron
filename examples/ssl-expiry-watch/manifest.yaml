@@ -1,0 +1,35 @@
+id: ssl-expiry-watch
+name: HTTPS 证书到期检测
+version: 1.0.0
+description: 检查目标域名的 TLS/SSL 证书剩余有效期，临期或异常时触发告警并推送 Webhook
+runtime: binary
+entrypoint: ssl-expiry-watch
+default_timeout_sec: 30
+max_recommended_mem_mb: 16
+
+params:
+  - key: domains
+    label: 目标域名列表
+    type: textarea
+    required: true
+    description: 每行一个域名（或逗号分隔），支持 host:port 格式，默认端口 443
+  - key: warn_days
+    label: 临期告警阈值（天）
+    type: int
+    default: 14
+    description: 证书剩余有效天数小于等于此值时触发告警
+  - key: timeout_sec
+    label: 单域名连接超时（秒）
+    type: int
+    default: 10
+  - key: fail_on_alert
+    label: 告警时标记任务失败
+    type: bool
+    default: true
+    description: 开启后，存在临期、过期或连接异常域名时返回失败退出码以触发调度器重试与告警
+
+secrets:
+  - key: webhook_url
+    label: Webhook 告警地址
+    required: false
+    description: 可选的 JSON POST Webhook 地址，存在临期或异常证书时推送告警

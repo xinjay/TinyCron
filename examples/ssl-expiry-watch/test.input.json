@@ -1,0 +1,12 @@
+{
+  "task_id": "test-ssl-watch",
+  "run_id": "run-001",
+  "trigger": "manual",
+  "config": {
+    "domains": "example.com",
+    "warn_days": 14,
+    "timeout_sec": 10,
+    "fail_on_alert": false
+  },
+  "secrets": {}
+}

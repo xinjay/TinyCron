@@ -1,0 +1,46 @@
+id: http-uptime-probe
+name: 站点可用性拨测告警
+version: 1.0.0
+description: 周期性拨测 HTTP/HTTPS 服务可用性、延迟与关键词，结合状态持久化仅在故障或恢复时发送 Webhook
+runtime: binary
+entrypoint: http-uptime-probe
+default_timeout_sec: 30
+max_recommended_mem_mb: 16
+
+params:
+  - key: url
+    label: 拨测地址
+    type: string
+    required: true
+    description: 完整的 HTTP/HTTPS 健康检查 URL
+  - key: method
+    label: 请求方法
+    type: select
+    default: GET
+    options:
+      - GET
+      - HEAD
+      - POST
+  - key: expect_status
+    label: 预期 HTTP 状态码
+    type: int
+    default: 200
+  - key: keyword
+    label: 响应体关键词（可选）
+    type: string
+    required: false
+    description: 非 HEAD 请求时校验响应前 64KB 是否包含指定字符串
+  - key: timeout_sec
+    label: 请求超时（秒）
+    type: int
+    default: 10
+
+secrets:
+  - key: auth_header
+    label: Authorization 请求头
+    required: false
+    description: 可选鉴权头（如 Bearer xxx）
+  - key: webhook_url
+    label: 状态变更 Webhook 地址
+    required: false
+    description: 仅当服务从正常变为异常，或从异常恢复时推送 JSON 通知，避免重复告警轰炸
